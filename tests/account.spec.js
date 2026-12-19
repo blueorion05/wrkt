@@ -1,0 +1,171 @@
+import { test, expect } from '@playwright/test'
+
+async function login(page, email, password, create = false) {
+  await page.goto('/#/profile')
+  const signin = page.getByRole('button', { name: 'Sign in or create account' })
+  await signin.click()
+  if (create) await page.getByRole('button', { name: 'Create an account' }).click()
+  await page.getByLabel('Email address').fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByRole('dialog').getByRole('button', { name: create ? 'Create account' : 'Sign in', exact: true }).click()
+  await expect(page.getByText(email, { exact: true })).toBeVisible()
+}
+
+test('guest migration syncs once across devices, cloud shares revoke, and account deletion erases access', async ({ page, browser }) => {
+  test.setTimeout(75000)
+  const email = `wrkt-${crypto.randomUUID()}@example.test`
+  const password = 'LocalTestPassword2026'
+  await page.goto('/#/routines/new')
+  await page.getByLabel('Routine name').fill('Guest strength routine')
+  await page.getByRole('button', { name: 'Save routine' }).click()
+  await expect(page.getByRole('heading', { name: 'Guest strength routine' })).toBeVisible()
+  await login(page, email, password, true)
+  await page.getByRole('button', { name: 'Transfer guest data' }).click()
+  await expect(page.getByText('Synced to your account', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Transfer guest data' })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText(email, { exact: true })).toBeVisible()
+  const other = await browser.newContext()
+  const second = await other.newPage()
+  await login(second, email, password)
+  await second.getByRole('link', { name: 'Routines', exact: true }).click()
+  await expect(second.getByRole('link', { name: /Guest strength routine/ })).toHaveCount(1)
+  await second.getByRole('link', { name: /Guest strength routine/ }).click()
+  await second.getByRole('button', { name: 'Share', exact: true }).click()
+  await second.getByRole('button', { name: 'Create link' }).click()
+  const url = await second.getByLabel('Share link').inputValue()
+  const visitor = await browser.newContext()
+  const shared = await visitor.newPage()
+  await shared.goto(url)
+  await expect(shared.getByRole('heading', { name: 'Guest strength routine' })).toBeVisible()
+  await page.getByRole('button', { name: 'Shared links', exact: true }).click()
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await page.getByRole('button', { name: 'Revoke link', exact: true }).click()
+  await expect(page.getByText('No shared links')).toBeVisible()
+  await shared.reload()
+  await expect(shared.getByRole('alert')).toContainText('unavailable')
+  await page.getByRole('dialog', { name: 'Shared links' }).getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'Delete account and data' }).click()
+  await page.getByLabel('Current password').fill(password)
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
+  await page.getByRole('button', { name: 'Delete account', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Guest profile' })).toBeVisible()
+  await second.getByRole('link', { name: 'Routines', exact: true }).first().click()
+  await expect(second.getByRole('link', { name: /Guest strength routine/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Sign in or create account' }).click()
+  await page.getByLabel('Email address').fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByRole('dialog').getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Check your email and password')
+  await visitor.close()
+  await other.close()
+})
+
+test('email password recovery requests a link through the local Auth emulator', async ({ page }) => {
+  const email = `wrkt-${crypto.randomUUID()}@example.test`
+  await login(page, email, 'LocalTestPassword2026', true)
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in or create account' }).click()
+  await page.getByRole('button', { name: 'Forgot password?' }).click()
+  await page.getByLabel('Email address').fill(email)
+  await page.getByRole('button', { name: 'Send reset link' }).click()
+  await expect(page.getByRole('status')).toContainText('a reset link')
+})
+
+test('Google sign-in completes through the local provider popup', async ({ page }) => {
+  const email = `wrkt-google-${crypto.randomUUID()}@example.test`
+  await page.goto('/#/profile')
+  await page.getByRole('button', { name: 'Sign in or create account' }).click()
+  const popupReady = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  const popup = await popupReady
+  await popup.getByRole('button', { name: 'Add new account' }).click()
+  await popup.locator('#email-input').fill(email)
+  await popup.locator('#display-name-input').fill('WRKT Google test')
+  await popup.locator('#sign-in').click()
+  await expect(page.getByText(email, { exact: true })).toBeVisible()
+})
+
+test('offline images sync as separate files, load on demand on another device, and can be shared and deleted', async ({ page, context, browser }) => {
+  test.setTimeout(90000)
+  const email = `wrkt-images-${crypto.randomUUID()}@example.test`
+  const password = 'LocalTestPassword2026'
+  await login(page, email, password, true)
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  await context.setOffline(true)
+  await page.goto('/#/routines/new')
+  await page.getByLabel('Routine name').fill('Offline upload')
+  const input = page.locator('input[type=file]')
+  await input.setInputFiles({ name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('broken') })
+  await expect(page.getByRole('alert')).toContainText('could not be opened')
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 2000
+    canvas.height = 1000
+    const paint = canvas.getContext('2d')
+    const image = paint.createImageData(2000, 1000)
+    let seed = 21
+    for (let offset = 0; offset < image.data.length; offset += 4) {
+      seed = (1664525 * seed + 1013904223) >>> 0
+      image.data.set([seed & 255, (seed >>> 8) & 255, (seed >>> 16) & 255, 255], offset)
+    }
+    paint.putImageData(image, 0, 0)
+    return canvas.toDataURL('image/png').split(',')[1]
+  })
+  await input.setInputFiles({ name: 'offline-cover.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  await expect(page.getByRole('button', { name: 'Remove image 1' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save routine', exact: true }).click()
+  await expect(page.locator('img.routine-cover')).toHaveAttribute('src', /^blob:/)
+  await page.reload()
+  const poster = page.locator('img.routine-cover')
+  await expect(poster).toHaveAttribute('src', /^blob:/)
+  const result = await poster.evaluate(async image => {
+    await image.decode()
+    const blob = await fetch(image.src).then(response => response.blob())
+    return { size: blob.size, type: blob.type, ratio: image.naturalWidth / image.naturalHeight }
+  })
+  expect(result.type).toBe('image/webp')
+  expect(result.size).toBeLessThanOrEqual(300000)
+  expect(result.ratio).toBeCloseTo(2, 2)
+  await context.setOffline(false)
+  await page.goto('/#/profile')
+  await expect(page.getByText('Synced to your account', { exact: true })).toBeVisible({ timeout: 30000 })
+  const secondContext = await browser.newContext()
+  let visitor
+  try {
+    const second = await secondContext.newPage()
+    await login(second, email, password)
+    await second.goto('/#/routines')
+    await expect(second.getByRole('link', { name: /Offline upload/ })).toHaveCount(1)
+    await second.getByRole('link', { name: /Offline upload/ }).click()
+    await expect(second.locator('img.routine-cover')).toHaveAttribute('src', /^blob:/)
+    await second.getByRole('button', { name: 'Download for offline use' }).click()
+    await expect(second.getByRole('button', { name: 'Downloaded for offline use' })).toBeVisible({ timeout: 25000 })
+    await secondContext.setOffline(true)
+    await second.reload()
+    await expect(second.locator('img.routine-cover')).toHaveAttribute('src', /^blob:/)
+    await secondContext.setOffline(false)
+    await second.getByRole('button', { name: 'Share', exact: true }).click()
+    await second.getByLabel('Include my uploaded images').check()
+    await second.getByRole('button', { name: 'Create link' }).click()
+    await expect(second.getByLabel('Share link')).toBeVisible()
+    visitor = await browser.newContext()
+    const shared = await visitor.newPage()
+    await shared.goto(await second.getByLabel('Share link').inputValue())
+    await expect(shared.locator('img.routine-cover')).toHaveAttribute('src', /^blob:/)
+    await shared.getByRole('button', { name: 'Save a personal copy' }).click()
+    await expect(shared.getByRole('button', { name: 'Duplicate', exact: true })).toBeVisible()
+    await expect(shared.locator('img.routine-cover')).toHaveAttribute('src', /^blob:/)
+    await page.getByRole('button', { name: 'Delete image offline-cover.png' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete image', exact: true }).click()
+    await expect(page.getByText('0 of 200 images', { exact: false })).toBeVisible()
+    await expect(page.getByText('Synced to your account', { exact: true })).toBeVisible({ timeout: 30000 })
+    await second.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+    await expect(second.locator('img.routine-cover')).toHaveCount(0)
+    await shared.reload()
+    await expect(shared.locator('img.routine-cover')).toHaveAttribute('src', /^blob:/)
+  } finally {
+    await visitor?.close()
+    await secondContext.close()
+  }
+})

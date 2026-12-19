@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-emulator/
+.env*
+!.env.example
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+test-results/
+playwright-report/
+*.local

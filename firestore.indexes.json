@@ -1,0 +1,9 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "records", "fieldPath": "payload", "indexes": [] },
+    { "collectionGroup": "shares", "fieldPath": "payload", "indexes": [] },
+    { "collectionGroup": "images", "fieldPath": "content", "indexes": [] },
+    { "collectionGroup": "sharedImages", "fieldPath": "content", "indexes": [] }
+  ]
+}

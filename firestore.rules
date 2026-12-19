@@ -1,0 +1,97 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function textWithin(value, n) { return value is string && value.size() <= n; }
+    function validId(id) { return id is string && id.matches('^[a-zA-Z0-9_-]{1,100}$'); }
+    function version(value) { return value is string && value.matches('^[a-f0-9-]{36}$'); }
+    function validImage(d) {
+      return d.keys().hasAll(['name', 'type', 'size', 'content'])
+        && textWithin(d.name, 120)
+        && d.type in ['image/webp', 'image/jpeg']
+        && d.content is bytes
+        && d.size is int && d.size >= 4 && d.size <= 300000 && d.size == d.content.size();
+    }
+    function quotaPath(uid) { return /databases/$(database)/documents/users/$(uid)/imageUsage/current; }
+    function imagePath(uid, id) { return /databases/$(database)/documents/users/$(uid)/images/$(id); }
+    function quotaMoves(uid, id) {
+      let path = quotaPath(uid);
+      let after = getAfter(path).data;
+      return after.imageId == id && after.revision == (exists(path) ? get(path).data.revision + 1 : 1);
+    }
+    function mediaAfter(uid, id) {
+      let key = 'media_' + id;
+      return getAfter(/databases/$(database)/documents/users/$(uid)/records/$(key)).data;
+    }
+    function mediaMoves(uid, id) {
+      let key = 'media_' + id;
+      let path = /databases/$(database)/documents/users/$(uid)/records/$(key);
+      return mediaAfter(uid, id).revision == (exists(path) ? get(path).data.revision + 1 : 1);
+    }
+    function validQuota(uid, oldBytes, oldCount, oldRevision) {
+      let d = request.resource.data;
+      let path = imagePath(uid, d.imageId);
+      let previous = exists(path) ? get(path).data.size : 0;
+      let next = existsAfter(path) ? getAfter(path).data.size : 0;
+      return d.keys().hasAll(['imageId', 'bytes', 'count', 'revision'])
+        && d.keys().hasOnly(['imageId', 'bytes', 'count', 'revision'])
+        && validId(d.imageId) && (previous > 0 || next > 0)
+        && d.bytes is int && d.bytes >= 0 && d.bytes <= 30000000 && d.bytes == oldBytes + next - previous
+        && d.count is int && d.count >= 0 && d.count <= 200
+        && d.count == oldCount + (next > 0 ? 1 : 0) - (previous > 0 ? 1 : 0)
+        && d.revision is int && d.revision == oldRevision + 1;
+    }
+    function validRecord(key) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['kind', 'id', 'version', 'revision', 'deleted', 'payload'])
+        && d.keys().hasOnly(['kind', 'id', 'version', 'revision', 'deleted', 'payload'])
+        && d.kind in ['routine', 'exercise', 'active', 'history', 'plan', 'measurement', 'media', 'prefs']
+        && validId(d.id)
+        && key == d.kind + '_' + d.id
+        && version(d.version)
+        && d.revision is int && d.revision > 0 && d.deleted is bool
+        && textWithin(d.payload, d.kind == 'media' ? 1200 : 700000)
+        && (d.deleted == (d.payload == 'null'));
+    }
+    match /users/{uid}/records/{key} {
+      allow read, delete: if owner(uid);
+      allow create: if owner(uid) && validRecord(key) && request.resource.data.revision == 1;
+      allow update: if owner(uid) && validRecord(key) && request.resource.data.revision == resource.data.revision + 1;
+    }
+    match /users/{uid}/images/{id} {
+      allow read: if owner(uid);
+      allow create, update: if owner(uid) && validId(id)
+        && request.resource.data.keys().hasOnly(['name', 'type', 'size', 'content', 'version'])
+        && validImage(request.resource.data) && version(request.resource.data.version)
+        && quotaMoves(uid, id) && mediaMoves(uid, id) && mediaAfter(uid, id).deleted == false
+        && mediaAfter(uid, id).version == request.resource.data.version;
+      allow delete: if owner(uid) && quotaMoves(uid, id) && mediaMoves(uid, id) && mediaAfter(uid, id).deleted == true;
+    }
+    match /users/{uid}/imageUsage/current {
+      allow get: if owner(uid);
+      allow create: if owner(uid) && validQuota(uid, 0, 0, 0);
+      allow update: if owner(uid) && validQuota(uid, resource.data.bytes, resource.data.count, resource.data.revision);
+      allow delete: if owner(uid) && (!exists(quotaPath(uid)) || (resource.data.count == 0 && resource.data.bytes == 0));
+    }
+    function sharePath(share) { return /databases/$(database)/documents/shares/$(share); }
+    match /shares/{share} {
+      allow get: if true;
+      allow list, delete: if owner(resource.data.owner);
+      allow create: if owner(request.resource.data.owner)
+        && request.resource.data.keys().hasAll(['owner', 'payload', 'created', 'imageIds'])
+        && request.resource.data.keys().hasOnly(['owner', 'payload', 'created', 'imageIds'])
+        && textWithin(request.resource.data.payload, 700000)
+        && request.resource.data.imageIds is list && request.resource.data.imageIds.size() <= 4
+        && request.resource.data.created is int;
+      match /sharedImages/{id} {
+        allow get: if exists(sharePath(share)) && id in get(sharePath(share)).data.get('imageIds', []);
+        allow create: if validId(id) && owner(getAfter(sharePath(share)).data.owner)
+          && id in getAfter(sharePath(share)).data.imageIds
+          && request.resource.data.keys().hasOnly(['name', 'type', 'size', 'content'])
+          && validImage(request.resource.data);
+        allow delete: if owner(get(sharePath(share)).data.owner);
+      }
+    }
+  }
+}
