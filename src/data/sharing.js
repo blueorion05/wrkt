@@ -54,5 +54,5 @@ export function importPayload(payload, fetchPhoto) {
 export function portableLink(payload) {
   const encoded = encodeURIComponent(JSON.stringify(payload))
   if (encoded.length > 18000) throw new Error('This routine is too large for a portable link. Sign in to create a short link.')
-  return `${location.origin}${location.pathname}#/import/${encoded}`
+  return new URL(`/import#data=${encoded}`, location.origin).href
 }

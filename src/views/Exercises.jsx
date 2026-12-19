@@ -3,7 +3,7 @@ import { ArrowRight, Dumbbell, Pencil, Plus, Search, Trash2 } from 'lucide-react
 import { exerciseSchema, newExercise, parse } from '../core/model.js'
 import { library } from '../data/catalog.js'
 import { useData } from '../data/context.jsx'
-import { Button, Confirm, Dialog, Empty, ErrorMessage, Field, Gallery, ImageInput, PageTitle, Photo } from '../ui/components.jsx'
+import { Button, Confirm, Dialog, DialogDismiss, Empty, ErrorMessage, Field, Gallery, ImageInput, PageTitle, Photo } from '../ui/components.jsx'
 
 export const splitText = value => value.split(/[,\n]/).map(item => item.trim()).filter(Boolean)
 
@@ -36,7 +36,7 @@ export function ExerciseBrowser({ pick, onDetail }) {
 }
 
 export function ExercisePicker({ onClose, pick, add }) {
-  return <Dialog title="Choose an exercise" onClose={onClose} wide>
+  return <Dialog title="Choose an exercise" onClose={onClose} size="wide">
     {add && <div className="mb-4"><Button icon={Plus} onClick={add}>Create custom exercise</Button></div>}
     <ExerciseBrowser pick={pick} />
   </Dialog>
@@ -51,8 +51,9 @@ export function ExerciseEditor({ initial, onClose, saved }) {
   const [busy, setBusy] = useState(false)
   const [lists, setLists] = useState(() => ({ instructions: value.instructions.join('\n'), muscles: value.muscles.join(', '), equipment: value.equipment.join(', '), alternatives: value.alternatives.join(', ') }))
   const patch = patchValue => setValue(current => ({ ...current, ...patchValue }))
-  return <Dialog title={initial ? 'Edit exercise' : 'New exercise'} onClose={onClose} wide>
-    <form className="form-stack" onSubmit={async event => {
+  return <Dialog title={initial ? 'Edit exercise' : 'New exercise'} onClose={onClose} busy={busy} bodyClassName="form-stack"
+    actions={<><DialogDismiss /><Button type="submit" variant="primary" disabled={busy || preparingPhotos}>{busy ? 'Saving…' : 'Save exercise'}</Button></>}
+    onSubmit={async event => {
       event.preventDefault()
       if (preparingPhotos) return
       setError('')
@@ -78,13 +79,13 @@ export function ExerciseEditor({ initial, onClose, saved }) {
       <Field label="Instructions" hint="Enter one step per line."><textarea value={lists.instructions} onChange={event => setLists({ ...lists, instructions: event.target.value })} rows={4} /></Field>
       <Field label="Alternatives" hint="Separate names with commas."><input value={lists.alternatives} onChange={event => setLists({ ...lists, alternatives: event.target.value })} /></Field>
       <ImageInput label="Private reference images" refs={value.images} change={images => patch({ images })} photos={[...data.media, ...photos]} addPhotos={additions => setPhotos(previous => [...previous, ...additions])} onBusy={setPreparingPhotos} />
-      <ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy || preparingPhotos}>{busy ? 'Saving…' : 'Save exercise'}</Button></div>
-    </form>
+      <ErrorMessage>{error}</ErrorMessage>
   </Dialog>
 }
 
 export function ExerciseDetails({ exercise, onClose, onEdit, onDelete, onAlternative }) {
-  return <Dialog title={exercise.name} onClose={onClose} wide>
+  return <Dialog title={exercise.name} onClose={onClose}
+    actions={onEdit && <><Button icon={Trash2} variant="danger-outline" onClick={onDelete}>Delete</Button><Button icon={Pencil} variant="primary" onClick={onEdit}>Edit exercise</Button></>}>
     <div className="flow compact-flow">
       <p className="muted">{[exercise.category, exercise.equipment.join(', '), exercise.difficulty].filter(Boolean).join(' · ')}</p>
       {exercise.description && <p>{exercise.description}</p>}
@@ -95,7 +96,6 @@ export function ExerciseDetails({ exercise, onClose, onEdit, onDelete, onAlterna
         const match = library.find(item => item.name === name)
         return match && onAlternative ? <Button key={name} onClick={() => onAlternative(match)}>{name}</Button> : <span key={name}>{name}</span>
       })}</div></div>}
-      {onEdit && <div className="dialog-actions"><Button icon={Trash2} variant="danger-outline" onClick={onDelete}>Delete</Button><Button icon={Pencil} onClick={onEdit}>Edit exercise</Button></div>}
     </div>
   </Dialog>
 }

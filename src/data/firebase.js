@@ -40,7 +40,7 @@ export function emailAuth(email, password, create) {
   return create ? createUserWithEmailAndPassword(auth, email, password) : signInWithEmailAndPassword(auth, email, password)
 }
 export const googleAuth = () => signInWithPopup(auth, google())
-export const resetPassword = email => sendPasswordResetEmail(auth, email)
+export const resetPassword = email => sendPasswordResetEmail(auth, email, { url: new URL('/profile', location.origin).href })
 export const logout = () => signOut(auth)
 export const saveProfile = name => auth.currentUser && updateProfile(auth.currentUser, { displayName: name })
 

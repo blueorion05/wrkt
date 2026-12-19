@@ -123,6 +123,7 @@ export function DataProvider({ children }) {
   }, [scope, user, online])
   return <Context.Provider value={{
     data, prefs, user, authReady, ready: authReady && device.scope === scope, scope, online, deleting, setDeleting,
+    accountLoading: Boolean(user && online && !verified && !cloudError),
     localError, cloudError, sync, pending, conflicts, guestCount, put, remove, batch, savePrefs, getImage, imageVersions,
     retrySync: () => setRetry(value => value + 1),
     migrate: () => store.migrate(scope), clearLocal: () => store.clear(scope), resolve: (key, local) => store.resolve(scope, key, local),

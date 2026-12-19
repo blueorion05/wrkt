@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-emulator/
+dist-guest-test/
+dist-webkit-test/
 .env*
 !.env.example
 .firebase/

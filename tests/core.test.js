@@ -2,9 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { id, exerciseSchema, newActivity, newExercise, newRoutine, newSection, newSet, parse, routineSchema, safeMusic } from '../src/core/model.js'
 import { addDays, consistency, localDate, monthDates, newPlan, planKey, scheduled, weekOf } from '../src/core/calendar.js'
-import { applySessionChanges, currentStep, flatten, recover, remaining, sessionSteps, startSession, summary, transition } from '../src/core/session.js'
+import { applySessionChanges, currentStep, flatten, recover, remaining, resultFor, sessionSteps, startSession, summary, transition } from '../src/core/session.js'
+import { changeActivityMode } from '../src/core/measurements.js'
 import { exportsFor } from '../src/core/export.js'
-import { plannedTotals } from '../src/core/progress.js'
+import { performance, plannedTotals } from '../src/core/progress.js'
 import { importPayload, sharePayload } from '../src/data/sharing.js'
 import { emptyData } from '../src/data/store.js'
 
@@ -34,8 +35,15 @@ test('routines validate empty, custom, alternate targets, flexible sections and 
 
 test('circuit order and boundary rest selection are consistent', () => {
   const steps = flatten(fixture())
-  assert.deepEqual(steps.map(step => step.rest), [30, 30, 12, 30, 30, 15, 30])
   assert.deepEqual(steps.map(step => step.round), [1, 1, 1, 2, 2, 2, 1])
+  let state = startSession(fixture(), 1000)
+  const rests = []
+  for (let i = 0; i < steps.length; i++) {
+    state = transition(state, { type: 'complete', key: currentStep(state).key }, 2000 + i)
+    rests.push(state.timer.kind === 'rest' ? state.timer.duration / 1000 : 0)
+    state = transition(state, { type: 'skipRest' }, 2000 + i)
+  }
+  assert.deepEqual(rests, [30, 30, 12, 30, 30, 15, 0])
 })
 
 test('completing a set starts rest once and switching modes preserves the exact timer', () => {
@@ -142,8 +150,16 @@ test('local dates, weekly and monthly boundaries, multiple plans and streak rule
   const moved = { ...missed, exceptions: { '2026-03-08': 'rescheduled' } }
   let log = startSession(routine, 1000, { date: first.date, plan: planKey(first, first.date) })
   log = transition(log, { type: 'complete', key: currentStep(log).key }, 2000)
-  log = transition(log, { type: 'finish' }, 2100)
+  const partial = transition(log, { type: 'finish' }, 2100)
+  assert.equal(scheduled([first], [partial], first.date)[0].status, 'Partially completed')
+  assert.equal(plannedTotals([first], [partial], first.date, first.date).completed, 0)
+  for (let now = 2200; currentStep(log); now++) {
+    log = transition(log, { type: 'skipRest' }, now)
+    log = transition(log, { type: 'complete', key: currentStep(log).key }, now)
+  }
+  log = transition(log, { type: 'finish' }, 2300)
   assert.deepEqual(scheduled([first, second], [log], first.date).map(item => item.status).sort(), ['Completed', 'Planned'])
+  assert.equal(scheduled([first], [], first.date)[0].status, 'Planned')
   assert.equal(consistency([first, rest], [log], '2026-03-08').streak, 1)
   assert.equal(consistency([first, rest, missed], [log], '2026-03-09').streak, 0)
   assert.equal(consistency([first, rest, moved], [log], '2026-03-09').streak, 1)
@@ -154,6 +170,7 @@ test('local dates, weekly and monthly boundaries, multiple plans and streak rule
 
 test('exports include internally consistent UTC timestamps, measurements, optional ratings, and date ranges', () => {
   const routine = { ...fixture(), name: '=Untrusted, "title"' }
+  routine.sections[0].activities[0].sets[0].weight = 5
   let log = startSession(routine, 1000, { date: '2026-03-08' })
   log = transition(log, { type: 'complete', key: currentStep(log).key, actual: { reps: 13, weight: 2.5 } }, 5000)
   log = transition(log, { type: 'finish' }, 7500)
@@ -166,6 +183,105 @@ test('exports include internally consistent UTC timestamps, measurements, option
   assert.match(exports['workout-ratings'], /"6","3","Two lines\nquoted ""text"""/)
   assert.equal(JSON.parse(exports['wrkt-backup']).history.length, 1)
   assert.equal(JSON.parse(exportsFor(data, '2026-03-09')['wrkt-backup']).history.length, 0)
+})
+
+test('mode changes clear former primary values and retain only explicit additional measurements', () => {
+  const reps = newActivity(exercise)
+  reps.sets[0] = { ...reps.sets[0], reps: 18, distance: 250, extraMetrics: ['distance'], resistance: 'Light band', side: 'left' }
+  const timed = changeActivityMode(reps, 'duration', newSet('duration'))
+  assert.equal(timed.sets[0].reps, null)
+  assert.equal(timed.sets[0].seconds, 30)
+  assert.equal(timed.sets[0].distance, 250)
+  assert.equal(timed.sets[0].resistance, 'Light band')
+  assert.equal(timed.sets[0].side, 'left')
+  const distance = changeActivityMode(timed, 'distance', newSet('distance'))
+  assert.equal(distance.sets[0].seconds, null)
+  assert.equal(distance.sets[0].distance, 250)
+  assert.throws(() => parse(routineSchema, { ...newRoutine(), name: 'Bad', sections: [{ ...newSection(), activities: [{ ...distance, sets: [{ ...distance.sets[0], distance: 0 }] }] }] }), /positive/)
+})
+
+test('mixed activities retain actual results, independent targets, sides and reconciliation through timer recovery', () => {
+  const timed = newActivity({ ...another, name: 'March-in-place' }, 'duration')
+  timed.sets[0] = { ...timed.sets[0], seconds: 60, reps: 10, side: 'both', sideBasis: 'combined' }
+  const reps = newActivity(exercise)
+  reps.sets = [{ ...reps.sets[0], side: 'left', resistance: 'Light band' }, { ...newSet('reps'), side: 'right' }]
+  const distance = newActivity(another, 'distance')
+  distance.sets[0].distance = 125
+  const manual = newActivity(exercise, 'manual')
+  const section = { ...newSection('Mixed'), rounds: 2, activities: [timed, reps, distance, manual] }
+  timed.restAfter = 0
+  let state = startSession({ ...newRoutine(), name: 'Mixed', sections: [section] }, 1000)
+  const first = currentStep(state)
+  assert.equal(first.target.reps, null)
+  state = transition(state, { type: 'start', key: first.key }, 3000)
+  state = transition(state, { type: 'pause' }, 5000)
+  state = transition(state, { type: 'resume' }, 8000)
+  state = JSON.parse(JSON.stringify(state))
+  assert.equal(remaining(state, 12000), 54000)
+  state = transition(state, { type: 'complete', key: first.key, actual: { reps: 10 } }, 12000)
+  assert.equal(state.results[first.key].actual.seconds, 6)
+  assert.equal(state.results[first.key].actual.reps, null)
+  assert.equal(state.results[first.key].completion, 'manual')
+  assert.equal(first.target.seconds, 60)
+  assert.equal(resultFor(first, state.results[first.key]).achievement, 'below')
+  assert.equal(state.timer.kind, 'ready')
+  assert.strictEqual(transition(state, { type: 'complete', key: first.key }, 12100), state)
+  const rep = currentStep(state)
+  state = transition(state, { type: 'start', key: rep.key }, 13000)
+  state = transition(state, { type: 'complete', key: rep.key, actual: { reps: 8 } }, 16000)
+  state = transition(state, { type: 'adjust', seconds: 10 }, 17000)
+  assert.equal(state.timer.until, 56000)
+  state = transition(state, { type: 'skipRest' }, 19000)
+  state = transition(state, { type: 'skip', key: currentStep(state).key }, 20000)
+  state = transition(state, { type: 'complete', key: currentStep(state).key, actual: { distance: 110 } }, 21000)
+  state = transition(state, { type: 'skipRest' }, 21000)
+  state = transition(state, { type: 'complete', key: currentStep(state).key }, 22000)
+  state = transition(state, { type: 'skipRest' }, 22000)
+  state = transition(state, { type: 'pause' }, 23000)
+  state = transition(state, { type: 'finish' }, 25000)
+  const stats = summary(state)
+  assert.deepEqual([stats.activeMs, stats.restMs, stats.pausedMs, stats.transitionMs, stats.elapsed], [9000, 3000, 5000, 7000, 24000])
+  assert.equal(stats.plannedSeconds, 120)
+  assert.equal(stats.sets, 4)
+  assert.equal(stats.skipped, 1)
+  const [march, left, traveled, checked] = performance([state])
+  assert.deepEqual([march.reps, march.seconds, march.sideBasis, left.reps, left.side, traveled.distance, traveled.distanceUnit, checked.reps],
+    [null, 6, 'combined', 8, 'left', 110, 'm', null])
+})
+
+test('untimed completions and timer expiry preserve provenance without inventing actual seconds', () => {
+  const routine = fixture()
+  routine.sections[0].activities.reverse()
+  const timed = startSession(routine, 1000)
+  const key = currentStep(timed).key
+  const unmeasured = transition(timed, { type: 'complete', key }, 3000)
+  assert.equal(unmeasured.results[key].actual.seconds, null)
+  const running = transition(timed, { type: 'start', key }, 3000)
+  const recovered = transition(running, { type: 'actual', key, complete: true, actual: {} }, 15000)
+  assert.equal(recovered.results[key].completion, 'timer')
+  assert.equal(recovered.results[key].actual.seconds, 5)
+  assert.equal(recovered.results[key].activeMs, 5000)
+  assert.equal(summary(recovered).activeMs, 5000)
+})
+
+test('legacy copies of default reps are filtered using the snapshot, while distinct logged values remain', () => {
+  const routine = fixture()
+  routine.sections[0].activities.reverse()
+  const log = startSession(routine, 1000)
+  const savedSet = log.snapshot.sections[0].activities[0].sets[0]
+  delete savedSet.extraMetrics
+  savedSet.seconds = 60
+  savedSet.reps = 10
+  const step = currentStep(log)
+  log.results[step.key] = { status: 'done', at: 9000, activeMs: 8000, actual: { ...savedSet, seconds: 6 } }
+  log.endedAt = 9000
+  assert.equal(performance([log])[0].reps, null)
+  assert.equal(performance([log])[0].seconds, 6)
+  const json = JSON.parse(exportsFor({ ...emptyData(), history: [log] })['wrkt-backup'])
+  assert.equal(json.history[0].results[step.key].actual.reps, null)
+  assert.equal(log.results[step.key].actual.reps, 10)
+  log.results[step.key].actual.reps = 13
+  assert.equal(performance([log])[0].reps, 13)
 })
 
 test('shared snapshots exclude uploaded photos by default and imports have independent IDs', () => {

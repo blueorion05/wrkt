@@ -6,7 +6,7 @@ import { feedback, unlockAudio } from '../core/feedback.js'
 import { useData } from '../data/context.jsx'
 import { configured, emailAuth, eraseAccount, googleAuth, logout, myShares, reauthenticate, resetPassword, revokeShare, saveProfile } from '../data/firebase.js'
 import { imageDataUrl, imageUsage, libraryBytes, libraryCount, routineImages } from '../data/media.js'
-import { Button, Confirm, Dialog, Empty, ErrorMessage, Field, IconButton, PageTitle, Photo, SectionTitle, Toggle } from '../ui/components.jsx'
+import { Button, Confirm, Dialog, DialogDismiss, Empty, ErrorMessage, Field, IconButton, PageTitle, Photo, SectionTitle, Toggle } from '../ui/components.jsx'
 
 const message = error => ({
   'auth/invalid-credential': 'Check your email and password, then try again.',
@@ -21,7 +21,7 @@ const message = error => ({
   'auth/too-many-requests': 'Too many attempts. Wait a moment before trying again.',
 }[error.code] ?? error.message)
 
-export function AuthDialog({ onClose }) {
+export function AuthDialog({ onClose, onAuthenticated }) {
   const [view, setView] = useState('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -30,12 +30,17 @@ export function AuthDialog({ onClose }) {
   const [notice, setNotice] = useState('')
   async function run(callback, keep = false) {
     setError(''); setNotice(''); setBusy(true)
-    try { await callback(); if (!keep) onClose() }
+    try {
+      await callback()
+      if (!keep) { onClose(); onAuthenticated?.() }
+    }
     catch (problem) { setError(message(problem)) }
     finally { setBusy(false) }
   }
-  return <Dialog title={view === 'reset' ? 'Reset password' : view === 'create' ? 'Create an account' : 'Sign in to WRKT'} onClose={onClose}>
-    <form className="form-stack" onSubmit={event => {
+  return <Dialog title={view === 'reset' ? 'Reset password' : view === 'create' ? 'Create an account' : 'Sign in to WRKT'}
+    onClose={onClose} busy={busy} bodyClassName="form-stack"
+    actions={<Button type="submit" variant="primary" disabled={busy}>{busy ? 'Working…' : view === 'reset' ? 'Send reset link' : view === 'create' ? 'Create account' : 'Sign in'}</Button>}
+    onSubmit={event => {
       event.preventDefault()
       run(view === 'reset' ? async () => {
         try { await resetPassword(email.trim()) }
@@ -47,13 +52,11 @@ export function AuthDialog({ onClose }) {
       <Field label="Email address"><input type="email" autoComplete="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></Field>
       {view !== 'reset' && <Field label="Password"><input type="password" autoComplete={view === 'create' ? 'new-password' : 'current-password'} required minLength={view === 'create' ? 6 : undefined} maxLength={4096} value={password} onChange={event => setPassword(event.target.value)} /></Field>}
       <ErrorMessage>{error}</ErrorMessage>{notice && <p role="status" className="notice">{notice}</p>}
-      <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Working…' : view === 'reset' ? 'Send reset link' : view === 'create' ? 'Create account' : 'Sign in'}</Button>
       {view !== 'reset' && <Button disabled={busy} onClick={() => run(googleAuth)}><span className="google-mark" aria-hidden="true">G</span> Continue with Google</Button>}
       <div className="button-row">
         {view !== 'signin' && <Button variant="ghost" onClick={() => { setView('signin'); setError(''); setNotice('') }}>Back to sign in</Button>}
         {view === 'signin' && <><Button variant="ghost" onClick={() => { setView('create'); setError('') }}>Create an account</Button><Button variant="ghost" onClick={() => { setView('reset'); setError('') }}>Forgot password?</Button></>}
       </div>
-    </form>
   </Dialog>
 }
 
@@ -64,8 +67,9 @@ function DeleteAccount({ onClose }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const passwordAccount = user.providerData.some(value => value.providerId === 'password')
-  return <Dialog title="Delete account and data" onClose={() => { if (!busy) onClose() }}>
-    <form className="form-stack" onSubmit={async event => {
+  return <Dialog title="Delete account and data" onClose={onClose} busy={busy} bodyClassName="form-stack"
+    actions={<><DialogDismiss /><Button type="submit" variant="danger" disabled={busy || confirm !== 'DELETE'}>{busy ? 'Deleting…' : 'Delete account'}</Button></>}
+    onSubmit={async event => {
       event.preventDefault()
       setBusy(true); setError('')
       try {
@@ -81,8 +85,7 @@ function DeleteAccount({ onClose }) {
       {pending > 0 && <p className="muted">This also deletes changes waiting to sync.</p>}
       {passwordAccount && <Field label="Current password"><input required type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></Field>}
       <Field label="Type DELETE to confirm"><input required value={confirm} onChange={event => setConfirm(event.target.value)} /></Field>
-      <ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="danger" disabled={busy || confirm !== 'DELETE'}>{busy ? 'Deleting…' : 'Delete account'}</Button></div>
-    </form>
+      <ErrorMessage>{error}</ErrorMessage>
   </Dialog>
 }
 

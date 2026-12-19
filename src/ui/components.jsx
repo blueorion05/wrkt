@@ -1,10 +1,11 @@
-import { cloneElement, useEffect, useId, useRef, useState } from 'react'
+import { cloneElement, createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Image as ImageIcon, Plus, X } from 'lucide-react'
 import { useData } from '../data/context.jsx'
 import { preparePhoto, staticImage } from '../data/media.js'
+import { lockPageScroll } from './interaction.js'
 
-export function Button({ icon: Icon, children, variant = 'secondary', ...props }) {
-  return <button type="button" className={`button ${variant}`} {...props}>{Icon && <Icon size={17} aria-hidden="true" />}{children}</button>
+export function Button({ icon: Icon, children, variant = 'secondary', className = '', ...props }) {
+  return <button type="button" className={`button ${variant} ${className}`} {...props}>{Icon && <Icon size={17} aria-hidden="true" />}{children}</button>
 }
 export function IconButton({ icon: Icon, label, ...props }) {
   return <button type="button" className="icon-button" aria-label={label} title={label} {...props}><Icon size={18} aria-hidden="true" /></button>
@@ -20,8 +21,14 @@ export function Field({ label, hint, children, className = '' }) {
 export function Toggle({ label, checked, onChange }) {
   return <label className="toggle"><span>{label}</span><input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} /></label>
 }
-export function NumberField({ label, value, change, min = 0, max = 100000, step = 1, optional = false }) {
-  return <Field label={label}><input type="number" inputMode={step === 1 ? 'numeric' : 'decimal'} min={min} max={max} step={step} required={!optional} value={value ?? ''} onChange={event => change(event.target.value === '' ? (optional ? null : '') : Number(event.target.value))} /></Field>
+export function NumberField({ label, value, change, min = 0, max = 100000, step = 1, optional = false, onlyValid = false }) {
+  const [draft, setDraft] = useState(null)
+  return <Field label={label}><input type="number" inputMode={step === 1 ? 'numeric' : 'decimal'} min={min} max={max} step={step}
+    required={!optional} value={draft ?? value ?? ''} onChange={event => {
+      const input = event.currentTarget
+      setDraft(input.value)
+      if (!onlyValid || input.validity.valid) change(input.value === '' ? (optional ? null : '') : input.valueAsNumber)
+    }} onBlur={event => { if (event.currentTarget.validity.valid) setDraft(null) }} /></Field>
 }
 export function ErrorMessage({ children }) {
   return children ? <p className="form-error" role="alert">{children}</p> : null
@@ -29,30 +36,119 @@ export function ErrorMessage({ children }) {
 export function Empty({ icon: Icon, title, children, action }) {
   return <div className="empty-state">{Icon && <span className="empty-icon"><Icon size={21} /></span>}<strong>{title}</strong>{children && <p>{children}</p>}{action}</div>
 }
-export function Dialog({ title, onClose, children, wide = false }) {
-  const ref = useRef(null)
-  useEffect(() => {
-    const dialog = ref.current
-    dialog.showModal()
-    return () => { if (dialog.open) dialog.close() }
+const DismissDialog = createContext(null)
+
+function DialogContent({ className, children }) {
+  const scroller = useRef(null)
+  const content = useRef(null)
+  const [scrollable, setScrollable] = useState(false)
+  useLayoutEffect(() => {
+    const body = scroller.current
+    const measure = () => setScrollable(body.scrollHeight > body.clientHeight + 1)
+    // The parent opens the native dialog after the first layout pass.
+    const observer = new ResizeObserver(measure)
+    observer.observe(body)
+    observer.observe(content.current)
+    return () => observer.disconnect()
   }, [])
-  const heading = `dialog-${title.toLowerCase().replace(/\W+/g, '-')}`
-  return <dialog ref={ref} aria-labelledby={heading} className={wide ? 'wide-dialog' : ''} onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="dialog-inner">
-      <header className="dialog-header"><h2 id={heading}>{title}</h2><IconButton icon={X} label="Close" onClick={onClose} /></header>
-      {children}
-    </div>
-  </dialog>
+  const scrollByKey = event => {
+    if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return
+    const body = event.currentTarget
+    const destinations = {
+      Home: 0, End: body.scrollHeight,
+      PageUp: body.scrollTop - body.clientHeight, PageDown: body.scrollTop + body.clientHeight,
+    }
+    if (!Object.hasOwn(destinations, event.key)) return
+    event.preventDefault()
+    body.scrollTop = destinations[event.key]
+  }
+  return <div className="dialog-body" ref={scroller} tabIndex={scrollable ? 0 : undefined}
+    role={scrollable ? 'region' : undefined} aria-label={scrollable ? 'Dialog content' : undefined} onKeyDown={scrollByKey}>
+    <div ref={content} className={`dialog-content ${className}`}>{children}</div>
+  </div>
+}
+
+export function DialogDismiss({ children = 'Cancel', disabled, ...props }) {
+  const { dismiss, busy } = useContext(DismissDialog)
+  return <Button {...props} disabled={busy || disabled} onClick={dismiss}>{children}</Button>
+}
+
+export function Dialog({ title, onClose, children, size = 'standard', actions, onSubmit, busy = false, bodyClassName = '' }) {
+  const element = useRef(null)
+  const label = useRef(null)
+  const closing = useRef(false)
+  const timer = useRef(null)
+  const pointerOnBackdrop = useRef(false)
+  const close = useRef(onClose)
+  const heading = useId()
+  useLayoutEffect(() => { close.current = onClose }, [onClose])
+  useLayoutEffect(() => {
+    const dialog = element.current
+    const opener = document.activeElement
+    const unlock = lockPageScroll()
+    dialog.showModal()
+    label.current.focus({ preventScroll: true })
+    return () => {
+      clearTimeout(timer.current)
+      if (dialog.open) dialog.close()
+      unlock()
+      if (opener instanceof HTMLElement && opener !== document.body) {
+        queueMicrotask(() => {
+          if (opener.isConnected && document.activeElement === document.body) opener.focus({ preventScroll: true })
+        })
+      }
+    }
+  }, [])
+  const dismiss = () => {
+    if (busy || closing.current) return
+    closing.current = true
+    const dialog = element.current
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      close.current()
+      return
+    }
+    dialog.dataset.closing = ''
+    timer.current = setTimeout(() => close.current(), 120)
+  }
+  const outside = event => {
+    if (event.target !== event.currentTarget) return false
+    const { left, right, top, bottom } = element.current.getBoundingClientRect()
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
+  }
+  const Layout = onSubmit ? 'form' : 'div'
+  return <DismissDialog.Provider value={{ dismiss, busy }}>
+    <dialog ref={element} aria-labelledby={heading} className={`dialog dialog--${size}`}
+      onCancel={event => {
+        if (event.target !== event.currentTarget) return
+        event.preventDefault()
+        dismiss()
+      }}
+      onPointerDown={event => { pointerOnBackdrop.current = outside(event) }}
+      onPointerCancel={() => { pointerOnBackdrop.current = false }}
+      onClick={event => {
+        if (pointerOnBackdrop.current && outside(event)) dismiss()
+        pointerOnBackdrop.current = false
+      }}>
+      <Layout className="dialog-inner" onSubmit={onSubmit ? event => {
+        if (busy || closing.current) event.preventDefault()
+        else onSubmit(event)
+      } : undefined}>
+        <header className="dialog-header"><h2 ref={label} id={heading} tabIndex={-1} className="dialog-title">{title}</h2><IconButton icon={X} label="Close" onClick={dismiss} disabled={busy} /></header>
+        <DialogContent className={bodyClassName}>{children}</DialogContent>
+        {actions && <footer className="dialog-actions">{actions}</footer>}
+      </Layout>
+    </dialog>
+  </DismissDialog.Provider>
 }
 export function Confirm({ title, children, label, onClose, onConfirm }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  return <Dialog title={title} onClose={onClose}><p className="muted">{children}</p><ErrorMessage>{error}</ErrorMessage><div className="dialog-actions">
-    <Button onClick={onClose}>Cancel</Button><Button variant="danger" disabled={busy} onClick={async () => {
+  return <Dialog title={title} onClose={onClose} size="compact" busy={busy} actions={<>
+    <DialogDismiss disabled={busy} /><Button variant="danger" disabled={busy} onClick={async () => {
       setBusy(true)
       try { await onConfirm(); onClose() } catch (problem) { setError(problem.message); setBusy(false) }
     }}>{busy ? 'Working…' : label}</Button>
-  </div></Dialog>
+  </>}><p className="muted">{children}</p><ErrorMessage>{error}</ErrorMessage></Dialog>
 }
 export function PageTitle({ title, children, actions }) {
   return <div className="page-title"><div><h1>{title}</h1>{children && <p>{children}</p>}</div>{actions && <div className="page-actions">{actions}</div>}</div>
@@ -133,7 +229,7 @@ export function Gallery({ exercise, show, compact = false, photos }) {
     <div className={`gallery ${compact ? 'compact' : ''}`}>{refs.map((ref, index) => <button type="button" key={`${ref}-${index}`} onClick={() => setExpanded(index)} aria-label={`Enlarge ${exercise.name} illustration ${index + 1}`}>
       <Photo reference={ref} photos={media} alt={`${exercise.name}, position ${index + 1}`} loading="lazy" />
     </button>)}</div>
-    {expanded !== null && refs[expanded] && <Dialog title={`${exercise.name} · position ${expanded + 1}`} onClose={() => setExpanded(null)} wide>
+    {expanded !== null && refs[expanded] && <Dialog title={`${exercise.name} · position ${expanded + 1}`} onClose={() => setExpanded(null)} size="wide">
       <Photo reference={refs[expanded]} photos={media} className="expanded-photo" alt={`${exercise.name}, position ${expanded + 1}`} loading="eager" />
     </Dialog>}
   </>

@@ -1,10 +1,12 @@
 import { Component, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { BrowserRouter, matchRoutes } from 'react-router'
 import { Activity, ArrowDownToLine, ArrowRight, CalendarDays, ChevronDown, CircleUserRound, Cloud, Dumbbell, House, Layers3, LogIn, Radio, WifiOff } from 'lucide-react'
 import { localDate, scheduled } from './core/calendar.js'
 import { unlockAudio } from './core/feedback.js'
 import { startSession } from './core/session.js'
 import { workoutCount } from './core/model.js'
+import { legacyRoute, routes, routinePath } from './core/routes.js'
 import { DataProvider, useData } from './data/context.jsx'
 import { configured, fetchSharedImage, readShare } from './data/firebase.js'
 import { importPayload } from './data/sharing.js'
@@ -16,6 +18,9 @@ import { Exercises } from './views/Exercises.jsx'
 import { ACTIVE_ID, useWakeLock, Workout, WorkoutSummary } from './views/Workout.jsx'
 import { AuthDialog, Profile } from './views/Profile.jsx'
 import { Progress } from './views/Progress.jsx'
+import { trackInputViewport } from './ui/viewport.js'
+import { trackInputModality } from './ui/interaction.js'
+import { AppLink, useAppLocation, useAppNavigate } from './ui/routing.jsx'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/manrope'
 import './style.css'
@@ -27,28 +32,19 @@ const nav = [
   { key: 'progress', name: 'Progress', icon: Activity },
   { key: 'profile', name: 'Profile', icon: CircleUserRound },
 ]
-const navigate = route => { location.hash = route }
-const getRoute = () => location.hash.replace(/^#\/?/, '').split('/')
-function useRoute() {
-  const [route, setRoute] = useState(getRoute)
-  useEffect(() => {
-    const read = () => { setRoute(getRoute()); window.scrollTo(0, 0) }
-    window.addEventListener('hashchange', read)
-    return () => window.removeEventListener('hashchange', read)
-  }, [])
-  return route
-}
+const pages = { share: 'Shared routine', import: 'Shared routine', workout: 'Workout', 'not-found': 'Page not found' }
+const pageName = page => nav.find(item => item.key === page)?.name ?? pages[page]
 
 function Brand() {
-  return <a className="brand" href="#/" aria-label="WRKT home"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>WRKT<span className="brand-period">.</span></span></a>
+  return <AppLink className="brand" to="/" aria-label="WRKT home"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>WRKT<span className="brand-period">.</span></span></AppLink>
 }
 function Navigation({ page, mobile = false }) {
-  return <nav className={mobile ? 'mobile-nav' : 'desktop-nav'} aria-label={mobile ? 'Mobile navigation' : 'Primary navigation'}>{nav.map(({ key, name, icon: Icon }) => <a href={`#/${key}`} key={key} aria-current={page === key ? 'page' : undefined}><Icon size={20} strokeWidth={1.85} aria-hidden="true" /><span>{name}</span></a>)}</nav>
+  return <nav className={mobile ? 'mobile-nav' : 'desktop-nav'} aria-label={mobile ? 'Mobile navigation' : 'Primary navigation'}>{nav.map(({ key, name, icon: Icon }) => <AppLink to={`/${key}`} key={key} aria-current={page === key ? 'page' : undefined}><Icon size={20} strokeWidth={1.85} aria-hidden="true" /><span>{name}</span></AppLink>)}</nav>
 }
 function Shell({ page, onCalendar, authDialog, install, children }) {
   const { user, online, prefs, sync } = useData()
   const currentName = prefs.name || user?.displayName
-  const label = nav.find(item => item.key === page)?.name ?? 'Shared routine'
+  const label = pageName(page)
   const status = !online ? 'Offline' : !user ? 'Local mode' : sync === 'Synced to your account' ? 'Synced' : sync.replace(' to your account', '')
   return <div className="app-shell">
     <a href="#main-content" className="skip-link" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>Skip to content</a>
@@ -59,8 +55,9 @@ function Shell({ page, onCalendar, authDialog, install, children }) {
         <div className="sidebar-account">
           <span className="sidebar-avatar">{currentName ? currentName[0].toUpperCase() : <CircleUserRound size={19} />}</span>
           <div className="sidebar-person"><strong>{currentName || (user ? 'Your account' : 'Guest mode')}</strong><small>{user ? 'Private account' : 'On this device'}</small></div>
-          {user ? <a href="#/profile" className="icon-button" aria-label="Account settings"><ChevronDown size={18} /></a>
-            : <IconButton icon={LogIn} label={configured && online ? 'Sign in' : 'Open guest profile'} onClick={configured && online ? authDialog : () => navigate('/profile')} />}
+          {user ? <AppLink to="/profile" className="icon-button" aria-label="Account settings"><ChevronDown size={18} /></AppLink>
+            : configured && online ? <IconButton icon={LogIn} label="Sign in" onClick={authDialog} />
+              : <AppLink to="/profile" className="icon-button" aria-label="Open guest profile"><LogIn size={18} /></AppLink>}
         </div>
       </div>
     </aside>
@@ -69,10 +66,10 @@ function Shell({ page, onCalendar, authDialog, install, children }) {
         <div className="mobile-brand"><Brand /></div>
         <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>{label}</strong></div>
         <div className="header-actions">
-          <a className="status-chip" href="#/profile" aria-label={sync}>{!online ? <WifiOff size={15} /> : user ? <Cloud size={15} /> : <Radio size={15} />}<span>{status}</span></a>
+          <AppLink className="status-chip" to="/profile" aria-label={sync}>{!online ? <WifiOff size={15} /> : user ? <Cloud size={15} /> : <Radio size={15} />}<span>{status}</span></AppLink>
           <span className="header-divider" />
           <IconButton icon={CalendarDays} label="Open workout calendar" onClick={() => onCalendar(localDate())} />
-          <a className="header-avatar" href="#/profile" aria-label="Open profile">{currentName ? currentName[0].toUpperCase() : <CircleUserRound size={22} strokeWidth={1.6} />}</a>
+          <AppLink className="header-avatar" to="/profile" aria-label="Open profile">{currentName ? currentName[0].toUpperCase() : <CircleUserRound size={22} strokeWidth={1.6} />}</AppLink>
         </div>
       </div></header>
       <main id="main-content" tabIndex={-1} className="main-content">{children}</main>
@@ -83,6 +80,7 @@ function Shell({ page, onCalendar, authDialog, install, children }) {
 
 function ImportView({ kind, raw }) {
   const { batch } = useData()
+  const navigate = useAppNavigate()
   const [value, setValue] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -92,6 +90,7 @@ function ImportView({ kind, raw }) {
     async function load() {
       setError(''); setValue(null)
       try {
+        if (kind === 'import' && !raw) throw new Error('This routine link is missing its data.')
         const payload = kind === 'share' ? await readShare(raw) : JSON.parse(decodeURIComponent(raw))
         const imported = importPayload(payload, kind === 'share' ? id => fetchSharedImage(raw, id) : undefined)
         if (alive) setValue(imported)
@@ -106,7 +105,7 @@ function ImportView({ kind, raw }) {
       try {
         const files = await Promise.all(value.media.map(photo => photo.load ? photo.load() : photo))
         await batch([{ kind: 'routine', id: value.routine.id, update: value.routine }, ...files.map(photo => ({ kind: 'media', id: photo.id, update: photo }))])
-        navigate(`/routines/${value.routine.id}`)
+        navigate(routinePath(value.routine.id))
       } catch (problem) { setError(problem.message); setBusy(false) }
     }}>{busy ? 'Saving…' : 'Save a personal copy'}</Button>}>{value ? 'Import this routine to customize your own copy.' : undefined}</PageTitle>
     <ErrorMessage>{error}</ErrorMessage>{error && !value && <Button onClick={() => setRetry(value => value + 1)}>Try again</Button>}
@@ -164,16 +163,20 @@ function useReminders(data, prefs, scope) {
   }, [data, prefs.reminders, scope])
 }
 
-function App() {
-  const { data, prefs, ready, localError, retrySync, scope, batch, user, guestCount } = useData()
-  const [page, detail] = useRoute()
+function App({ onAuthenticated }) {
+  const { data, prefs, ready, localError, retrySync, scope, batch } = useData()
+  const location = useAppLocation()
+  const navigate = useAppNavigate()
+  const [{ route, params }] = matchRoutes(routes, location)
+  const { page, detail = params.id, subpage } = route
   const [calendar, setCalendar] = useState(null)
   const [plan, setPlan] = useState(null)
   const [starting, setStarting] = useState(null)
   const [replace, setReplace] = useState(null)
-  const [history, setHistory] = useState(null)
+  const [historyId, setHistoryId] = useState(null)
+  const setHistory = log => setHistoryId(log?.id ?? null)
+  const history = data.history.find(log => log.id === historyId)
   const [authDialog, setAuthDialog] = useState(false)
-  const [migration, setMigration] = useState(null)
   const install = useInstall()
   const active = data.active[0]
   const today = useToday()
@@ -192,13 +195,7 @@ function App() {
     const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1c1e1d' : '#f8f8f5')
   }, [prefs.theme])
-  useEffect(() => { document.title = `${nav.find(item => item.key === page)?.name ?? (page === 'workout' ? 'Workout' : 'Shared routine')} · WRKT` }, [page])
-  useEffect(() => {
-    if (user && guestCount && migration !== user.uid) {
-      setMigration(user.uid)
-      navigate('/profile')
-    }
-  }, [user, guestCount, migration])
+  useEffect(() => { document.title = `${pageName(page)} · WRKT` }, [page])
   async function createWorkout(mode) {
     unlockAudio()
     const session = startSession(starting.routine, Date.now(), { mode, date: today, automaticRest: prefs.automaticRest, automaticAdvance: prefs.automaticAdvance, plan: starting.planKey ?? null })
@@ -211,31 +208,45 @@ function App() {
   const backHome = () => navigate('/')
   if (!ready) return <div className="loading-screen"><Brand />{localError ? <><ErrorMessage>{localError}</ErrorMessage><Button onClick={retrySync}>Retry loading data</Button></> : <p role="status">Opening WRKT…</p>}</div>
   if (page === 'workout' && active) return <Workout key={`${scope}-${active.id}`} session={active} onExit={backHome} onSaved={log => { setHistory(log); backHome() }} />
+  const raw = page === 'import' ? location.hash.match(/^#data=(.*)$/)?.[1] : detail
 
   return <Shell page={page} onCalendar={openCalendar} install={install} authDialog={() => setAuthDialog(true)}>
     <ErrorMessage>{localError}</ErrorMessage>
-    {page === 'routines' ? <Routines route={detail} navigate={navigate} onStart={onStart} onSchedule={routineId => setPlan({ date: today, routineId })} />
+    {page === 'routines' ? <Routines route={detail} subpage={subpage} navigate={navigate} onStart={onStart} onSchedule={routineId => setPlan({ date: today, routineId })} />
       : page === 'exercises' ? <Exercises />
         : page === 'progress' ? <Progress route={detail} onHistory={setHistory} />
           : page === 'profile' ? <Profile install={install} />
-            : page === 'share' || page === 'import' ? <ImportView kind={page} raw={detail} />
+            : page === 'share' || page === 'import' ? <ImportView key={`${page}:${raw}`} kind={page} raw={raw} />
               : page === 'workout' ? <Empty icon={Dumbbell} title="No active workout" action={<Button variant="primary" onClick={backHome}>Go home</Button>} />
-                : <Home today={today} onStart={onStart} onResume={onResume} onCalendar={openCalendar} onSchedule={openSchedule} onPlan={initial => setPlan({ initial })} onHistory={setHistory} />}
+                : page === 'not-found' ? <div className="flow"><PageTitle title="Page not found" /><AppLink className="button primary w-fit" to="/">Go home</AppLink></div>
+                  : <Home today={today} onStart={onStart} onResume={onResume} onCalendar={openCalendar} onSchedule={openSchedule} onPlan={initial => setPlan({ initial })} onHistory={setHistory} />}
     {calendar && <Calendar value={calendar} onClose={() => setCalendar(null)} onStart={onStart} onAdd={openSchedule} onEdit={initial => setPlan({ initial })} onHistory={setHistory} />}
     {plan && <PlanEditor {...plan} onClose={() => setPlan(null)} />}
     {starting && <StartDialog routine={starting.routine} onClose={() => setStarting(null)} onStart={createWorkout} />}
-    {replace && <Dialog title="You have an active workout" onClose={() => setReplace(null)}>
-      <div className="form-stack"><p className="muted">Save or discard the current workout before starting {replace.routine.name}.</p><div className="dialog-actions">
+    {replace && <Dialog title="You have an active workout" onClose={() => setReplace(null)} size="compact" actions={<>
         <Button onClick={() => setReplace({ ...replace, confirm: true })}>Discard current workout</Button><Button variant="primary" onClick={() => { setReplace(null); onResume() }}>Resume workout</Button>
-      </div></div>
+      </>}>
+      <p className="muted">Save or discard the current workout before starting {replace.routine.name}.</p>
     </Dialog>}
     {replace?.confirm && <Confirm title="Discard current workout?" label="Discard workout" onClose={() => setReplace(null)} onConfirm={async () => {
       await batch([{ kind: 'active', id: ACTIVE_ID, update: previous => previous?.id === active?.id ? null : undefined }])
       if (workoutCount(replace.routine)) setStarting({ routine: replace.routine, planKey: replace.planKey })
     }}>This removes the unfinished session and its results from your device.</Confirm>}
-    {history && <WorkoutSummary log={history} onClose={() => setHistory(null)} />}
-    {authDialog && <AuthDialog onClose={() => setAuthDialog(false)} />}
+    {history && <WorkoutSummary key={history.id} log={history} onClose={() => setHistory(null)} />}
+    {authDialog && <AuthDialog onClose={() => setAuthDialog(false)} onAuthenticated={onAuthenticated} />}
   </Shell>
+}
+
+function ScopedApp() {
+  const { scope, ready, user, guestCount } = useData()
+  const [checkMigration, setCheckMigration] = useState(false)
+  const navigate = useAppNavigate()
+  useEffect(() => {
+    if (!checkMigration || !user || !ready) return
+    setCheckMigration(false)
+    if (guestCount) navigate('/profile')
+  }, [checkMigration, user, ready, guestCount, navigate])
+  return <App key={scope} onAuthenticated={() => setCheckMigration(true)} />
 }
 
 class ErrorBoundary extends Component {
@@ -246,7 +257,11 @@ class ErrorBoundary extends Component {
     return this.props.children
   }
 }
-createRoot(document.getElementById('root')).render(<ErrorBoundary><DataProvider><App /></DataProvider></ErrorBoundary>)
+trackInputViewport()
+trackInputModality()
+const legacyURL = legacyRoute(window.location)
+if (legacyURL) window.history.replaceState(window.history.state, '', legacyURL)
+createRoot(document.getElementById('root')).render(<BrowserRouter><ErrorBoundary><DataProvider><ScopedApp /></DataProvider></ErrorBoundary></BrowserRouter>)
 if (import.meta.env.PROD && 'serviceWorker' in navigator) window.addEventListener('load', () => {
   navigator.serviceWorker.register('/sw.js').catch(error => console.warn('Offline setup failed.', error))
 })

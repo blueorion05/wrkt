@@ -1,4 +1,5 @@
 import { id, days } from './model.js'
+import { summary } from './session.js'
 
 const pad = number => String(number).padStart(2, '0')
 export const localDate = (date = new Date()) => `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
@@ -54,9 +55,15 @@ export function scheduled(plans, histories, day) {
     .sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id))
   const used = new Set()
   const byDay = histories.filter(log => log.date === day && hasResults(log))
+  const completed = new Map()
+  const isComplete = log => {
+    if (!completed.has(log.id)) completed.set(log.id, summary(log).percent === 100)
+    return completed.get(log.id)
+  }
+  const best = logs => logs.find(isComplete) ?? logs[0]
   const matched = new Map()
   for (const plan of occurrences) {
-    const log = histories.find(log => log.plan === planKey(plan, day) && hasResults(log))
+    const log = best(histories.filter(log => log.plan === planKey(plan, day) && hasResults(log)))
     if (log) {
       matched.set(plan.id, log)
       used.add(log.id)
@@ -64,9 +71,11 @@ export function scheduled(plans, histories, day) {
   }
   return occurrences.map(plan => {
     const key = planKey(plan, day)
-    const log = matched.get(plan.id) ?? (!plan.rest && !plan.exceptions[day] ? byDay.find(log => !log.plan && !used.has(log.id) && log.routineId === plan.routineId) : null)
+    const log = matched.get(plan.id) ?? (!plan.rest && !plan.exceptions[day] ? best(byDay.filter(log => !log.plan && !used.has(log.id) && log.routineId === plan.routineId)) : null)
     if (log) used.add(log.id)
-    return { ...plan, key, day, log, status: plan.rest ? 'Rest day' : log ? 'Completed' : plan.exceptions[day] === 'skipped' ? 'Skipped' : 'Planned' }
+    const status = plan.rest ? 'Rest day' : log && isComplete(log) ? 'Completed'
+      : plan.exceptions[day] === 'skipped' ? 'Skipped' : log ? 'Partially completed' : 'Planned'
+    return { ...plan, key, day, log, status }
   })
 }
 export const hasResults = log => Object.values(log.results).some(result => result.status === 'done')

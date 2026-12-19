@@ -2,18 +2,21 @@ import { useState } from 'react'
 import { ArrowDownRight, ArrowRight, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Dumbbell, Flame, History, Play, Plus, Timer } from 'lucide-react'
 import { addDays, asDate, consistency, formatDate, localDate, scheduled, weekDates } from '../core/calendar.js'
 import { durationEstimate, workoutCount } from '../core/model.js'
+import { routinePath } from '../core/routes.js'
 import { summary } from '../core/session.js'
 import { fromTemplate, templates } from '../data/catalog.js'
 import { useData } from '../data/context.jsx'
 import { Button, duration, Empty, IconButton, SectionTitle } from '../ui/components.jsx'
+import { AppLink } from '../ui/routing.jsx'
 
 export function PlanRows({ entries, routines, onStart, onEdit }) {
   return <div className="plan-rows">{entries.map(entry => {
     const routine = routines.find(item => item.id === entry.routineId)
+    const details = [entry.time, !entry.rest && entry.status].filter(Boolean).join(' · ')
     return <div className="plan-row" key={entry.key}>
       <span className="small-icon">{entry.rest ? <Clock3 size={18} /> : <Dumbbell size={18} />}</span>
-      <div className="grow min-w-0"><strong>{entry.rest ? 'Rest day' : routine?.name ?? entry.log?.snapshot.name ?? 'Unavailable routine'}</strong><small>{[entry.time, entry.status].filter(Boolean).join(' · ')}</small></div>
-      {routine && entry.status === 'Planned' && <IconButton icon={Play} label={`Start ${routine.name}`} onClick={() => onStart(routine, entry.key)} />}
+      <div className="grow min-w-0"><strong>{entry.rest ? 'Rest day' : routine?.name ?? entry.log?.snapshot.name ?? 'Unavailable routine'}</strong>{details && <small>{details}</small>}</div>
+      {routine && ['Planned', 'Partially completed'].includes(entry.status) && <IconButton icon={Play} label={`Start ${routine.name}`} onClick={() => onStart(routine, entry.key)} />}
       <IconButton icon={ChevronRight} label="Manage scheduled item" onClick={() => onEdit(entry)} />
     </div>
   })}</div>
@@ -34,7 +37,7 @@ export function Home({ today = localDate(), onStart, onResume, onCalendar, onSch
   const plans = data.plan
   const routines = data.routine.filter(item => !item.archived)
   const todaysPlans = scheduled(plans, logs, today)
-  const featuredPlan = todaysPlans.find(item => item.status === 'Planned' && routines.some(routine => routine.id === item.routineId && workoutCount(routine)))
+  const featuredPlan = todaysPlans.find(item => ['Planned', 'Partially completed'].includes(item.status) && routines.some(routine => routine.id === item.routineId && workoutCount(routine)))
   const current = data.active[0]
   const featured = current?.snapshot ?? routines.find(routine => routine.id === featuredPlan?.routineId) ?? routines.find(routine => workoutCount(routine)) ?? fromTemplate(templates[0])
   const weekEntries = scheduled(plans, logs, selected)
@@ -76,15 +79,15 @@ export function Home({ today = localDate(), onStart, onResume, onCalendar, onSch
         <div className="consistency-line" />
         <div className="plan-count"><span><CircleCheck size={16} /> Weekly plan</span><strong>{completed} / {planned}</strong></div>
         <div className="progress-track" role="progressbar" aria-label="Weekly plan" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={Math.max(1, planned)}><div style={{ width: `${planned ? completed / planned * 100 : 0}%` }} /></div>
-        <a className="text-button subtle" href="#/progress">View progress <ArrowRight size={15} /></a>
+        <AppLink className="text-button subtle" to="/progress">View progress <ArrowRight size={15} /></AppLink>
       </section>
-      <section className="panel recent-panel"><SectionTitle title="Recent activity"><a className="text-button subtle" href="#/progress/history">View history <ArrowRight size={15} /></a></SectionTitle>
+      <section className="panel recent-panel"><SectionTitle title="Recent activity"><AppLink className="text-button subtle" to="/progress/history">View history <ArrowRight size={15} /></AppLink></SectionTitle>
         {logs.length ? logs.slice(0, 3).map(log => <button className="log-row" type="button" key={log.id} onClick={() => onHistory(log)}><span className="small-icon"><History size={18} /></span><span className="grow"><strong>{log.snapshot.name}</strong><small>{formatDate(log.date)} · {duration(summary(log).elapsed)}</small></span><ChevronRight size={17} /></button>)
           : <Empty icon={History} title="No workouts logged yet">Your completed workouts will show up here.</Empty>}
       </section>
-      <section className="panel templates-panel"><SectionTitle title={routines.length ? 'Your routines' : 'Starter routines'}><a className="text-button subtle" href="#/routines">Browse <ArrowRight size={15} /></a></SectionTitle>
+      <section className="panel templates-panel"><SectionTitle title={routines.length ? 'Your routines' : 'Starter routines'}><AppLink className="text-button subtle" to="/routines">Browse <ArrowRight size={15} /></AppLink></SectionTitle>
         {routines.length ? routines.slice(0, 3).map(routine => <div className="template-row" key={routine.id}>
-          <span className="template-icon"><Dumbbell size={19} /></span><div className="grow"><strong>{routine.name}</strong><small>{workoutCount(routine)} exercises</small></div><a className="icon-button" href={`#/routines/${routine.id}`} aria-label={`View ${routine.name}`}><ChevronRight size={18} /></a>
+          <span className="template-icon"><Dumbbell size={19} /></span><div className="grow"><strong>{routine.name}</strong><small>{workoutCount(routine)} exercises</small></div><AppLink className="icon-button" to={routinePath(routine.id)} aria-label={`View ${routine.name}`}><ChevronRight size={18} /></AppLink>
         </div>) : <TemplateRows items={templates.slice(0, 2)} onStart={onStart} />}
       </section>
     </div>

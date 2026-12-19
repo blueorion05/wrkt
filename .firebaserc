@@ -1,0 +1,15 @@
+{
+  "projects": {
+    "default": "wrkt-be3ac"
+  },
+  "targets": {
+    "wrkt-be3ac": {
+      "hosting": {
+        "wrkt-po": [
+          "wrkt-po"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

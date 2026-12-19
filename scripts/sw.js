@@ -11,10 +11,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const { request } = event
   const url = new URL(request.url)
-  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/__/')) return
-  if (request.mode === 'navigate') {
-    event.respondWith(caches.open(CACHE).then(async cache => await cache.match('/index.html') ?? fetch(request)))
-  } else if (SHELL.includes(url.pathname)) {
-    event.respondWith(caches.open(CACHE).then(async cache => await cache.match(url.pathname) ?? fetch(request)))
-  }
+  if (request.method !== 'GET' || url.origin !== self.location.origin || /^\/__(?:\/|$)/.test(url.pathname)) return
+  const cachedPath = SHELL.includes(url.pathname) ? url.pathname : request.mode === 'navigate' ? '/index.html' : null
+  if (cachedPath) event.respondWith(caches.open(CACHE).then(async cache => await cache.match(cachedPath) ?? fetch(request)))
 })

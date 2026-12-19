@@ -5,8 +5,9 @@ import { id, measurementSchema, parse } from '../core/model.js'
 import { activitySeries, inRange, monthlyActivity, performance, plannedTotals, totals } from '../core/progress.js'
 import { summary } from '../core/session.js'
 import { useData } from '../data/context.jsx'
-import { Button, Confirm, Dialog, duration, Empty, ErrorMessage, Field, IconButton, NumberField, PageTitle, SectionTitle } from '../ui/components.jsx'
+import { Button, Confirm, Dialog, DialogDismiss, duration, Empty, ErrorMessage, Field, IconButton, NumberField, PageTitle, SectionTitle } from '../ui/components.jsx'
 import { actualText } from './Workout.jsx'
+import { AppLink } from '../ui/routing.jsx'
 
 function Bars({ items, label, unit = '', precision = 0 }) {
   const max = Math.max(...items.map(item => item.value), 0) || 1
@@ -14,7 +15,7 @@ function Bars({ items, label, unit = '', precision = 0 }) {
   return <div className="chart" role="group" aria-label={label}>
     <div className="chart-scale" aria-hidden="true"><span>{print(max)}{unit && ` ${unit}`}</span><span>{print(max / 2)}</span><span>0</span></div>
     <ol className="bar-chart">{items.map((item, index) => <li key={`${item.label}-${index}`}>
-      <div className="bar-column" aria-label={`${item.label}: ${print(item.value)} ${unit}`} role="img" title={`${print(item.value)} ${unit}`}>
+      <div className="bar-column" aria-label={`${item.label}: ${print(item.value)} ${unit}`} role="img" tabIndex={0} onClick={event => event.currentTarget.focus({ preventScroll: true })} title={`${print(item.value)} ${unit}`}>
         <div style={{ height: `${item.value / max * 100}%` }}><span>{item.value > 0 ? print(item.value) : ''}</span></div>
       </div><small>{item.label}</small>
     </li>)}</ol>
@@ -28,8 +29,9 @@ function MeasurementEditor({ value, onClose }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const patch = update => setEntry(current => ({ ...current, ...update }))
-  return <Dialog title={value ? 'Edit measurement' : 'Add measurement'} onClose={onClose}>
-    <form className="form-stack" onSubmit={async event => {
+  return <Dialog title={value ? 'Edit measurement' : 'Add measurement'} onClose={onClose} busy={busy} bodyClassName="form-stack"
+    actions={<><DialogDismiss /><Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save measurement'}</Button></>}
+    onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('')
       try { await put('measurement', parse(measurementSchema, entry)); onClose() }
       catch (problem) { setError(problem.message); setBusy(false) }
@@ -44,8 +46,7 @@ function MeasurementEditor({ value, onClose }) {
         <Field label="Unit"><select value={entry.unit} onChange={event => patch({ unit: event.target.value })}>{(custom ? ['kg', 'lb', 'cm', 'in'] : entry.type === 'Body weight' ? ['kg', 'lb'] : ['cm', 'in']).map(unit => <option key={unit}>{unit}</option>)}</select></Field></div>
       <Field label="Date"><input type="date" required value={entry.date} onChange={event => patch({ date: event.target.value })} /></Field>
       <Field label="Notes (optional)"><textarea value={entry.notes} maxLength={600} onChange={event => patch({ notes: event.target.value })} /></Field>
-      <ErrorMessage>{error}</ErrorMessage><div className="dialog-actions"><Button onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? 'Saving…' : 'Save measurement'}</Button></div>
-    </form>
+      <ErrorMessage>{error}</ErrorMessage>
   </Dialog>
 }
 const measures = { kg: { family: 'mass', factor: 1 }, lb: { family: 'mass', factor: 0.45359237 }, cm: { family: 'length', factor: 1 }, in: { family: 'length', factor: 2.54 } }
@@ -80,7 +81,7 @@ function Performance({ logs, all }) {
   const exercises = new Map(allRows.map(row => [row.exerciseId, row.exercise]))
   const selected = exercises.has(choice) ? choice : exercises.keys().next().value
   const rows = performance(logs).filter(row => row.exerciseId === selected)
-  const available = Object.keys(metrics).filter(key => rows.some(row => row[key] !== null))
+  const available = Object.keys(metrics).filter(key => rows.some(row => row[key] != null))
   const chosen = available.includes(metric) ? metric : available[0]
   const [name, unit, factors] = metrics[chosen] ?? []
   const chartRows = chosen ? rows.filter(row => row[chosen] != null).map(row => ({ label: formatDate(row.date), date: row.date, value: row[chosen] * (factors[row[chosen + 'Unit']] ?? 1) })) : []
@@ -98,7 +99,7 @@ function Performance({ logs, all }) {
       <div className="record-box"><strong>{new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(personalRecord)} {unit}</strong><span>All-time {name.toLowerCase()} record</span></div>
       <Bars items={[...perDay.values()].slice(0, 8).reverse()} label={`${name}, best result per workout day`} unit={unit} precision={1} />
     </>}
-    {rows.length ? <div className="summary-results">{rows.map(row => <div key={`${row.workoutId}-${row.section}-${row.round}-${row.set}-${row.completedAt}`}><span className="grow"><strong>{row.workout}</strong><small>{formatDate(row.date)} · {row.section} · Set {row.set}</small></span><span>{actualText(row)}</span></div>)}</div>
+    {rows.length ? <div className="summary-results">{rows.map(row => <div key={`${row.workoutId}-${row.stepKey}`}><span className="grow min-w-0"><strong>{row.workout}</strong><small>{formatDate(row.date)} · {row.section} · Round {row.round} · Set {row.set}</small></span><span className="result-figures">{actualText(row, row.mode)}</span></div>)}</div>
       : <Empty icon={Dumbbell} title="No results in this range">Completed exercise results appear here.</Empty>}
   </section>
 }
@@ -121,7 +122,7 @@ export function Progress({ route, onHistory }) {
   const ratings = logs.filter(log => log.rating.effort != null || log.rating.difficulty != null)
   return <div className="flow">
     <PageTitle title="Progress">See the work you’ve put in, one session at a time.</PageTitle>
-    <nav className="choice-group progress-tabs" aria-label="Progress views">{tabs.map(([key, name]) => <a href={`#/progress${key ? '/' + key : ''}`} key={key} aria-current={(route ?? '') === key ? 'page' : undefined}>{name}</a>)}</nav>
+    <nav className="choice-group progress-tabs" aria-label="Progress views">{tabs.map(([key, name]) => <AppLink to={key ? `/progress/${key}` : '/progress'} key={key} aria-current={(route ?? '') === key ? 'page' : undefined}>{name}</AppLink>)}</nav>
     <div className="range-fields"><Field label="Date range"><select value={range} onChange={event => setRange(event.target.value)}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option><option value="custom">Custom range</option></select></Field>
       {range === 'custom' && <><Field label="From"><input type="date" value={custom.from} max={custom.to || undefined} onChange={event => setCustom({ ...custom, from: event.target.value })} /></Field><Field label="To"><input type="date" value={custom.to} min={custom.from || undefined} onChange={event => setCustom({ ...custom, to: event.target.value })} /></Field></>}
     </div>
@@ -140,7 +141,7 @@ export function Progress({ route, onHistory }) {
             <section className="panel flow compact-flow"><SectionTitle title="Schedule consistency"><span className="accent-icon"><Flame size={19} /></span></SectionTitle>
               <div className="streak"><strong>{streak.streak}</strong><span>day streak</span></div>
               <p><strong>{planned.completed} of {planned.planned}</strong> planned workouts completed in this range.</p>
-              <details className="instructions-details"><summary>How streaks are counted</summary><p>Each day with all planned workouts logged adds one day to the streak. A workout counts once you save at least one completed activity. Rest days and days without plans leave the streak intact. A skipped or missed workout breaks it once that day ends. Rescheduled workouts count on their new date. An unplanned session counts toward a plan if its routine and date match.</p></details>
+              <details className="instructions-details"><summary>How streaks are counted</summary><p>Each day with all planned workouts complete adds one day to the streak. A workout counts when all its sets are marked complete. Rest days and days without plans leave the streak intact. An unfinished or missed workout breaks it once that day ends. Rescheduled workouts count on their new date. An unplanned session counts toward a plan if its routine and date match.</p></details>
             </section>
           </div>
           <section className="panel"><SectionTitle title="Difficulty and effort" />{ratings.length ? ratings.map(log => <button className="log-row" type="button" key={log.id} onClick={() => onHistory(log)}><span className="grow"><strong>{log.snapshot.name}</strong><small>{formatDate(log.date)} · {[log.rating.difficulty && `Difficulty ${log.rating.difficulty}/5`, log.rating.effort && `Effort ${log.rating.effort}/10`].filter(Boolean).join(' · ')}</small></span><ChevronRight size={18} /></button>)

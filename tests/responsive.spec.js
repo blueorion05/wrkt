@@ -1,0 +1,166 @@
+import { expect, test } from '@playwright/test'
+
+const open = (page, route = '') => page.goto(`/${route}`)
+const noOverflow = page => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+const screens = [
+  ['', 'Ready to train?'], ['routines', 'Routines'], ['routines/new', 'New routine'],
+  ['exercises', 'Exercises'], ['progress', 'Progress'], ['progress/history', 'Progress'],
+  ['progress/performance', 'Progress'], ['progress/measurements', 'Progress'], ['profile', 'Profile'],
+]
+
+test('main screens reflow at phone, tablet and desktop sizes with readable mobile fields', async ({ page }, info) => {
+  test.setTimeout(65000)
+  const sizes = info.project.name === 'Mobile'
+    ? [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 430, height: 932 }]
+    : [{ width: 667, height: 375 }, { width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1440, height: 990 }]
+  for (const viewport of sizes) {
+    await page.setViewportSize(viewport)
+    for (const [route, name] of screens) {
+      await open(page, route)
+      await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+      if (route === 'exercises') await expect(page.getByRole('searchbox')).toBeVisible()
+      await noOverflow(page)
+      if (viewport.width < 930 || info.project.name === 'Mobile') {
+        const sizes = await page.locator('textarea, select, input:not([type=checkbox], [type=range], [type=file])').evaluateAll(controls =>
+          controls.map(control => parseFloat(getComputedStyle(control).fontSize)))
+        expect(sizes.every(size => size >= 16)).toBe(true)
+      }
+    }
+  }
+  const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
+  expect(viewport).toContain('viewport-fit=cover')
+  expect(viewport).toContain('interactive-widget=resizes-content')
+  expect(viewport).not.toMatch(/maximum-scale|user-scalable/)
+})
+
+test('dialog sizes, pointer focus, keyboard focus, and nested dismissal stay consistent', async ({ page, hasTouch }, info) => {
+  const press = locator => hasTouch ? locator.tap() : locator.click()
+  await page.setViewportSize(info.project.name === 'Mobile' ? { width: 390, height: 844 } : { width: 1440, height: 990 })
+  await open(page, 'exercises')
+  const row = page.getByRole('button', { name: /Bodyweight squat/ })
+  await press(row)
+  const details = page.getByRole('dialog', { name: 'Bodyweight squat', exact: true })
+  await expect(details).toHaveClass(/dialog--standard/)
+  const title = details.getByRole('heading', { name: 'Bodyweight squat' })
+  await expect(title).toBeFocused()
+  expect(await title.evaluate(element => getComputedStyle(element).outlineStyle)).toBe('none')
+  const guide = details.getByRole('button', { name: /Enlarge Bodyweight squat illustration 1/ })
+  await press(guide)
+  const photo = page.getByRole('dialog', { name: 'Bodyweight squat · position 1' })
+  await expect(photo).toHaveClass(/dialog--wide/)
+  await page.keyboard.press('Escape')
+  await expect(photo).toBeHidden()
+  await expect(details).toBeVisible()
+  await press(details.getByRole('button', { name: 'Close' }))
+  await expect(details).toBeHidden()
+  if (!hasTouch) {
+    await row.focus()
+    await page.keyboard.press('Enter')
+    await expect(title).toBeFocused()
+    await page.keyboard.press('Tab')
+    const focused = details.getByRole('button', { name: 'Close' })
+    await expect(focused).toBeFocused()
+    expect(await focused.evaluate(element => element.matches(':focus-visible') && getComputedStyle(element).outlineStyle !== 'none')).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(details).toBeHidden()
+    await expect(row).toBeFocused()
+  }
+
+  await press(page.getByRole('button', { name: 'New exercise' }))
+  const editor = page.getByRole('dialog', { name: 'New exercise' })
+  await editor.getByLabel('Exercise name').fill('Responsive audit exercise')
+  await editor.getByRole('button', { name: 'Save exercise' }).click()
+  await press(page.getByRole('button', { name: /Responsive audit exercise/ }))
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  const confirmation = page.getByRole('dialog', { name: 'Delete exercise?' })
+  await expect(confirmation).toHaveClass(/dialog--compact/)
+  await press(confirmation.getByRole('button', { name: 'Cancel' }))
+  await expect(confirmation).toBeHidden()
+  await expect(page.getByRole('button', { name: /Responsive audit exercise/ })).toBeVisible()
+  await noOverflow(page)
+})
+
+test('a short keyboard-sized viewport keeps the focused field and dialog actions reachable', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  await open(page, 'exercises')
+  const opener = page.getByRole('button', { name: 'New exercise' })
+  await opener.click()
+  const dialog = page.getByRole('dialog', { name: 'New exercise' })
+  await expect(dialog.getByRole('button', { name: 'Save exercise' })).toBeInViewport({ ratio: 0.98 })
+  await dialog.getByLabel('Exercise name').fill('Keyboard viewport audit')
+  const instructions = dialog.getByLabel('Instructions')
+  await instructions.fill('Move comfortably.')
+  await page.setViewportSize({ width: 390, height: 350 })
+  await expect(page.locator('html')).toHaveAttribute('data-keyboard-open', '')
+  await expect(instructions).toBeFocused()
+  await expect(instructions).toBeInViewport({ ratio: 0.95 })
+  await expect(dialog.getByRole('button', { name: 'Save exercise' })).toBeInViewport({ ratio: 0.98 })
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport({ ratio: 0.98 })
+  expect(await dialog.locator('.dialog-body').evaluate(body => body.scrollHeight > body.clientHeight && body.scrollWidth <= body.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: info.outputPath('short-viewport.png') })
+  await dialog.getByRole('button', { name: 'Save exercise' }).click()
+  await expect(page.getByRole('button', { name: /Keyboard viewport audit/ })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await noOverflow(page)
+})
+
+test('calendar, measurement and active workout controls fit at narrow and short sizes', async ({ page, hasTouch }, info) => {
+  const press = locator => hasTouch ? locator.tap() : locator.click()
+  await page.setViewportSize(info.project.name === 'Mobile' ? { width: 320, height: 568 } : { width: 768, height: 600 })
+  const dialogFits = async dialog => {
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport({ ratio: 0.98 })
+    expect(await dialog.locator('.dialog-body').evaluate(body => body.scrollWidth <= body.clientWidth + 1)).toBe(true)
+    await noOverflow(page)
+  }
+  await open(page)
+  await press(page.getByRole('button', { name: 'View calendar' }))
+  const calendar = page.getByRole('dialog', { name: 'Workout calendar' })
+  await press(calendar.getByRole('button', { name: 'Month', exact: true }))
+  await dialogFits(calendar)
+  await expect(calendar.getByRole('button', { name: 'Month', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await press(calendar.getByRole('button', { name: 'Schedule', exact: true }))
+  const plan = page.getByRole('dialog', { name: 'Schedule a workout' })
+  await dialogFits(plan)
+  await plan.getByLabel('Entry type').selectOption('rest')
+  await expect(plan.getByRole('button', { name: 'Save schedule' })).toBeInViewport()
+  await press(plan.getByRole('button', { name: 'Save schedule' }))
+  await expect(plan).toBeHidden()
+  await expect(calendar.getByText('Rest day', { exact: true })).toBeVisible()
+  await press(calendar.getByRole('button', { name: 'Close', exact: true }))
+  await expect(calendar).toBeHidden()
+
+  await open(page, 'progress/measurements')
+  await press(page.getByRole('button', { name: 'Add measurement' }))
+  const measurement = page.getByRole('dialog', { name: 'Add measurement' })
+  await dialogFits(measurement)
+  await measurement.getByLabel('Measurement value').fill('70')
+  await press(measurement.getByRole('button', { name: 'Save measurement' }))
+  await expect(measurement).toBeHidden()
+  const bar = page.getByRole('img', { name: /70 kg/ })
+  await press(bar)
+  await expect(bar.locator('span')).toBeVisible()
+
+  await open(page)
+  await press(page.getByRole('button', { name: 'Start workout', exact: true }))
+  const start = page.getByRole('dialog', { name: 'Full Body Essentials' })
+  await dialogFits(start)
+  await press(start.getByRole('button', { name: 'Start workout' }))
+  await press(page.getByRole('button', { name: 'Start timer' }))
+  await expect(page.getByRole('timer')).toBeVisible()
+  const pause = page.getByRole('button', { name: 'Pause', exact: true })
+  expect((await pause.boundingBox()).height).toBeGreaterThanOrEqual(44)
+  await press(pause)
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await press(page.getByRole('button', { name: 'Checklist', exact: true }))
+  await expect(page.getByRole('button', { name: 'Checklist', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await noOverflow(page)
+  await press(page.getByRole('button', { name: 'End workout early' }))
+  const end = page.getByRole('dialog', { name: 'End this workout?' })
+  await dialogFits(end)
+  await expect(end.getByRole('button', { name: 'End and save' })).toBeInViewport()
+  await press(end.getByRole('button', { name: 'Keep going' }))
+  await expect(end).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+})

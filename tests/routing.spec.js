@@ -1,0 +1,76 @@
+import { expect, test } from '@playwright/test'
+
+test('clean routes survive direct access, refresh, and browser Back and Forward', async ({ page }) => {
+  await page.goto('/routines/new')
+  await page.getByLabel('Routine name').fill('A bookmarked routine')
+  await page.getByRole('button', { name: 'Save routine' }).click()
+  await expect(page.getByRole('heading', { name: 'A bookmarked routine' })).toBeVisible()
+  const routineURL = page.url()
+  expect(new URL(routineURL).pathname).toMatch(/^\/routines\/[\w-]+$/)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page).toHaveURL(`${routineURL}/edit`)
+  await page.reload()
+  await expect(page.getByLabel('Routine name')).toHaveValue('A bookmarked routine')
+  await page.goBack()
+  await expect(page).toHaveURL(routineURL)
+  await expect(page.getByRole('heading', { name: 'A bookmarked routine' })).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveURL(`${routineURL}/edit`)
+  await expect(page.getByLabel('Routine name')).toHaveValue('A bookmarked routine')
+
+  for (const path of ['/exercises/other', '/progress/unknown', '/routines/new/wrong', '/unknown']) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`${path}$`))
+  }
+  for (const path of ['/routines/missing/edit', '/routines/new/edit']) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { name: 'Routine not found' })).toBeVisible()
+    await expect(page.getByLabel('Routine name')).toHaveCount(0)
+  }
+  await page.goto('/workout')
+  await expect(page.getByText('No active workout', { exact: true })).toBeVisible()
+  await page.goto('/share/invalid')
+  await expect(page.getByRole('alert')).toContainText('invalid')
+  await page.goto('/import')
+  await expect(page.getByRole('alert')).toContainText('missing its data')
+})
+
+test('leaving a dirty editor via a link or browser Back preserves the draft when canceled', async ({ page }) => {
+  await page.goto('/routines')
+  await page.getByRole('link', { name: 'New routine' }).click()
+  const name = page.getByLabel('Routine name')
+  await name.fill('Unsaved edits')
+  let promptCount = 0
+  const cancel = dialog => { promptCount += 1; return dialog.dismiss() }
+  page.once('dialog', cancel)
+  await page.getByRole('link', { name: 'Open profile' }).click()
+  await expect(name).toHaveValue('Unsaved edits')
+  await expect(page).toHaveURL(/\/routines\/new$/)
+  page.once('dialog', cancel)
+  await page.evaluate(() => history.back())
+  await expect.poll(() => promptCount).toBe(2)
+  await expect(page).toHaveURL(/\/routines\/new$/)
+  await expect(name).toHaveValue('Unsaved edits')
+  page.once('dialog', dialog => dialog.accept())
+  await page.evaluate(() => history.back())
+  await expect(page).toHaveURL(/\/routines$/)
+  await expect(page.getByRole('heading', { name: 'Routines', exact: true })).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveURL(/\/routines\/new$/)
+  await expect(name).toHaveValue('')
+})
+
+test('legacy bookmarks replace the current entry and keep query parameters', async ({ page }) => {
+  await page.goto('/exercises')
+  await page.goto('/?source=bookmark#/progress/measurements?view=local')
+  await expect(page).toHaveURL(/\/progress\/measurements\?source=bookmark&view=local$/)
+  await expect(page.getByRole('heading', { name: 'Body measurements' })).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(/\/exercises$/)
+  await page.goForward()
+  await expect(page.getByRole('heading', { name: 'Body measurements' })).toBeVisible()
+  await page.goto('/#profile')
+  await expect(page).toHaveURL(/\/profile$/)
+  await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible()
+})

@@ -1,4 +1,4 @@
-import { newRoutine, newSection, newActivity, newSet } from '../core/model.js'
+import { id, newRoutine, newSection, newActivity } from '../core/model.js'
 
 function exercise(id, name, category, muscles, equipment, description, instructions, alternatives = []) {
   return { id, name, category, muscles, equipment, description, instructions, alternatives, difficulty: 'Beginner', images: [`/media/${id}-start.png`, `/media/${id}-end.png`] }
@@ -13,28 +13,46 @@ export const library = [
   exercise('rotation', 'Standing rotation', 'Mobility', ['Core', 'Back'], ['None'], 'A gentle standing rotation through the upper body.', ['Stand with feet about hip width apart.', 'Turn your chest to one side within a comfortable range.', 'Return to center and repeat on the other side.']),
   exercise('calf', 'Calf raise', 'Strength', ['Legs'], ['None'], 'A standing heel lift.', ['Stand with your feet comfortably apart.', 'Lift both heels while keeping your weight centered.', 'Lower your heels with control.']),
 ]
-const entry = (index, mode, count, target, restSet = 30) => ({
-  ...newActivity(library[index], mode), restSet,
-  sets: Array.from({ length: count }, () => ({ ...newSet(mode), ...target })),
-})
+const recommendations = {
+  squat: { mode: 'reps', target: { reps: 12 } },
+  pushup: { mode: 'reps', target: { reps: 8 } },
+  plank: { mode: 'duration', target: { seconds: 30 } },
+  bridge: { mode: 'reps', target: { reps: 10 } },
+  walk: { mode: 'duration', target: { seconds: 60 } },
+  rotation: { mode: 'reps', target: { reps: 8 } },
+  calf: { mode: 'reps', target: { reps: 12 } },
+}
+
+export function recommendedActivity(exercise, system) {
+  const recommendation = Object.hasOwn(recommendations, exercise.id) ? recommendations[exercise.id] : null
+  const activity = newActivity(exercise, recommendation?.mode, system)
+  if (recommendation) activity.sets[0] = { ...activity.sets[0], ...recommendation.target }
+  return activity
+}
+
+function entry(index, count, target) {
+  const activity = recommendedActivity(library[index])
+  const set = { ...activity.sets[0], ...target }
+  return { ...activity, sets: [set, ...Array.from({ length: count - 1 }, () => ({ ...set, id: id() }))] }
+}
 export const templates = [
   {
     id: 'full-body', name: 'Full Body Essentials', category: 'Strength', cover: '/media/training-studio.jpg',
     description: 'A balanced, no-equipment session for your whole body.',
     make: () => [
-      { ...newSection('Get moving'), activities: [entry(5, 'duration', 1, { seconds: 60 })] },
-      { ...newSection('Strength work'), activities: [entry(0, 'reps', 3, { reps: 12 }), entry(1, 'reps', 3, { reps: 8 }), entry(2, 'duration', 2, { seconds: 30 })] },
+      { ...newSection('Get moving'), activities: [entry(5, 1)] },
+      { ...newSection('Strength work'), activities: [entry(0, 3), entry(1, 3), entry(2, 2)] },
     ],
   },
   {
     id: 'mobility', name: 'Everyday Mobility', category: 'Mobility', cover: '',
     description: 'A short sequence to move through a comfortable range.',
-    make: () => [{ ...newSection('Mobility flow'), rounds: 2, activities: [entry(6, 'reps', 1, { reps: 8 }), entry(4, 'reps', 1, { reps: 10 }), entry(7, 'reps', 1, { reps: 12 })] }],
+    make: () => [{ ...newSection('Mobility flow'), rounds: 2, activities: [entry(6, 1), entry(4, 1), entry(7, 1)] }],
   },
   {
     id: 'walking', name: 'Walking Intervals', category: 'Cardio', cover: '',
     description: 'Alternate a timed brisk walk with a recovery interval.',
-    make: () => [{ ...newSection('Walking intervals'), rounds: 4, restRound: 45, activities: [entry(5, 'duration', 1, { seconds: 120 })] }],
+    make: () => [{ ...newSection('Walking intervals'), rounds: 4, restRound: 45, activities: [entry(5, 1, { seconds: 120 })] }],
   },
 ]
 export function fromTemplate(template) {

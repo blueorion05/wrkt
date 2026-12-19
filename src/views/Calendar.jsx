@@ -3,7 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Plus, RotateCcw } from 'lucide
 import { addDays, asDate, formatDate, localDate, monthDates, moveMonth, newPlan, occurs, planKey, scheduled, weekDates, weekday } from '../core/calendar.js'
 import { days, parse, scheduleSchema } from '../core/model.js'
 import { useData } from '../data/context.jsx'
-import { Button, Dialog, Empty, ErrorMessage, Field, IconButton } from '../ui/components.jsx'
+import { Button, Dialog, DialogDismiss, Empty, ErrorMessage, Field, IconButton } from '../ui/components.jsx'
 import { PlanRows } from './Home.jsx'
 
 export function Calendar({ value, onClose, onStart, onAdd, onEdit, onHistory }) {
@@ -14,7 +14,7 @@ export function Calendar({ value, onClose, onStart, onAdd, onEdit, onHistory }) 
   const entries = scheduled(data.plan, data.history, date)
   const logs = data.history.filter(log => log.date === date && !entries.some(entry => entry.log?.id === log.id))
   const move = amount => setDate(mode === 'week' ? addDays(date, 7 * amount) : moveMonth(date, amount))
-  return <Dialog title="Workout calendar" onClose={onClose} wide>
+  return <Dialog title="Workout calendar" onClose={onClose} size="wide">
     <div className="calendar-toolbar">
       <div className="choice-group" aria-label="Calendar view">{['week', 'month'].map(key => <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(key)}>{key === 'week' ? 'Week' : 'Month'}</button>)}</div>
       <Button onClick={() => setDate(localDate())}>Today</Button>
@@ -25,7 +25,7 @@ export function Calendar({ value, onClose, onStart, onAdd, onEdit, onHistory }) 
       {dayList.map(day => {
         const hasPlan = data.plan.some(plan => occurs(plan, day) && plan.exceptions[day] !== 'rescheduled')
         const hasLog = data.history.some(log => log.date === day)
-        return <button type="button" key={day} aria-label={`${formatDate(day, { weekday: 'long', month: 'long', day: 'numeric' })}${hasLog ? ', completed workout' : hasPlan ? ', scheduled workout or rest' : ''}`} aria-pressed={date === day} className={asDate(day).getMonth() === asDate(date).getMonth() ? '' : 'adjacent'} onClick={() => setDate(day)}>{asDate(day).getDate()}<i className={hasLog ? 'logged' : hasPlan ? 'scheduled' : ''} /></button>
+        return <button type="button" key={day} aria-label={`${formatDate(day, { weekday: 'long', month: 'long', day: 'numeric' })}${hasLog ? ', logged workout' : hasPlan ? ', scheduled workout or rest' : ''}`} aria-pressed={date === day} className={asDate(day).getMonth() === asDate(date).getMonth() ? '' : 'adjacent'} onClick={() => setDate(day)}>{asDate(day).getDate()}<i className={hasLog ? 'logged' : hasPlan ? 'scheduled' : ''} /></button>
       })}
     </div>
     <div className="agenda-head"><strong>{formatDate(date, { weekday: 'long', month: 'long', day: 'numeric' })}</strong><Button icon={Plus} onClick={() => onAdd(date)}>Schedule</Button></div>
@@ -68,16 +68,14 @@ export function PlanEditor({ initial, date, routineId, onClose }) {
     })
   }
   if (!value) return <Dialog title="Schedule entry" onClose={onClose}><p>This entry is no longer available.</p></Dialog>
-  return <Dialog title={initial ? 'Manage schedule' : 'Schedule a workout'} onClose={onClose}>
-    <form className="form-stack" onSubmit={submit}>
+  return <Dialog title={initial ? 'Manage schedule' : 'Schedule a workout'} onClose={onClose} busy={busy} bodyClassName="form-stack"
+    onSubmit={submit} actions={<><DialogDismiss /><Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save schedule'}</Button></>}>
       {initial?.weekday != null && <Field label="Edit"><select value={scope} onChange={event => { setScope(event.target.value); setEditDate(event.target.value === 'series' ? value.date : occurrence) }}><option value="occurrence">This occurrence</option><option value="series">Recurring series</option></select></Field>}
       <Field label="Entry type"><select value={value.rest ? 'rest' : 'workout'} onChange={event => patch({ rest: event.target.value === 'rest' })}><option value="workout">Workout</option><option value="rest">Rest day</option></select></Field>
       {!value.rest && <Field label="Routine"><select value={value.routineId} onChange={event => patch({ routineId: event.target.value })} required><option value="">Select a routine</option>{data.routine.filter(routine => !routine.archived || routine.id === value.routineId).map(routine => <option key={routine.id} value={routine.id}>{routine.name}</option>)}</select></Field>}
       <div className="form-grid"><Field label="Date"><input type="date" required value={editDate} onChange={event => setEditDate(event.target.value)} /></Field><Field label="Time (optional)"><input type="time" value={value.time} onChange={event => patch({ time: event.target.value })} /></Field></div>
       {(!initial || initial.weekday === null || scope === 'series') && <Field label="Repeat"><select value={value.weekday === null ? 'once' : 'weekly'} onChange={event => patch({ weekday: event.target.value === 'once' ? null : weekday(editDate || date) })}><option value="once">One time</option><option value="weekly">Weekly on this weekday</option></select></Field>}
       <ErrorMessage>{error}</ErrorMessage>
-      <div className="dialog-actions"><Button onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save schedule'}</Button></div>
-    </form>
     {initial && <div className="manage-actions">
       {!initial.rest && initial.status !== 'Completed' && <Button icon={initial.status === 'Skipped' ? RotateCcw : undefined} disabled={busy} onClick={() => perform(() => {
         const exceptions = { ...value.exceptions }

@@ -134,7 +134,12 @@ export function createStore(name = 'wrkt-private-v1') {
     for (const remote of incoming) {
       const previous = await rows.get(getKey(scope, remote.key))
       if (previous && previous.revision >= remote.revision) continue
-      if (previous?.dirty && previous.version !== remote.version) {
+      if (previous?.conflict && previous.conflict.revision > remote.revision) continue
+      if (remote.kind === 'history' && remote.payload === null) {
+        await installRemote(tx, scope, remote)
+      } else if (remote.kind === 'history' && previous?.dirty && previous.payload === null) {
+        await rows.put({ ...previous, revision: remote.revision, conflict: null })
+      } else if (previous?.dirty && previous.version !== remote.version) {
         const samePayload = (remote.kind !== 'media' || remote.payload === null) && JSON.stringify(previous.payload) === JSON.stringify(remote.payload)
         if (!samePayload) {
           await rows.put({ ...previous, conflict: remote })

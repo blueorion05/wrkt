@@ -1,15 +1,20 @@
 import { addDays, dayDifference, formatDate, hasResults, moveMonth, occurs, scheduled, weekOf, weekday } from './calendar.js'
-import { sessionSteps, summary } from './session.js'
+import { resultFor, sessionSteps, summary } from './session.js'
+import { normalizedTarget } from './measurements.js'
 
 export const inRange = (day, from, to) => (!from || day >= from) && (!to || day <= to)
 export function performance(logs) {
   return logs.flatMap(log => sessionSteps(log).flatMap(step => {
-    const result = log.results[step.key]
+    const result = resultFor(step, log.results[step.key])
     if (result?.status !== 'done') return []
+    const target = normalizedTarget(step.mode, step.target)
     return [{
       workoutId: log.id, workout: log.snapshot.name, date: log.date, completedAt: new Date(result.at).toISOString(),
       exerciseId: step.exercise.id, exercise: step.exercise.name, section: step.section, round: step.round, set: step.set,
-      ...result.actual, activeSeconds: Math.round(result.activeMs / 1000),
+      stepKey: step.key, mode: step.mode, completion: result.completion, achievement: result.achievement,
+      ...result.actual, activeSeconds: result.activeMs == null ? null : result.activeMs / 1000,
+      plannedReps: target.reps, plannedSeconds: target.seconds, plannedDistance: target.distance,
+      plannedDistanceUnit: target.distance == null ? null : target.distanceUnit,
     }]
   }))
 }

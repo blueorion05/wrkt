@@ -54,6 +54,27 @@ test('a verified remote removal purges an observed record without erasing a newe
   await store.close()
 })
 
+test('offline history deletion wins over concurrent edits and remains scoped to its account', async () => {
+  const store = createStore(crypto.randomUUID())
+  const log = { key: 'history_run', kind: 'history', id: 'run', revision: 1, version: crypto.randomUUID(), payload: { id: 'run', notes: '' } }
+  await store.receive(scope, [log])
+  await store.receive('user:bob', [log])
+  await store.local(scope, [{ kind: 'history', id: 'run', update: null }])
+  await store.receive(scope, [{ ...log, revision: 2, version: crypto.randomUUID(), payload: { id: 'run', notes: 'Cloud edit' } }])
+  const [pending] = await store.list(scope)
+  assert.equal(pending.payload, null)
+  assert.equal(pending.revision, 2)
+  assert.equal(pending.conflict, null)
+  await flushRecords(store, scope, 'alice', async (_, row) => {
+    assert.equal(row.payload, null)
+    return { revision: 3 }
+  })
+  await store.receive(scope, [log])
+  assert.equal((await store.list(scope))[0].payload, null)
+  assert.equal((await store.list('user:bob'))[0].payload.id, 'run')
+  assert.deepEqual(await store.list('guest'), [])
+})
+
 test('failed image upload defers its referencing routine and allows unrelated offline records to sync', async () => {
   const store = createStore(crypto.randomUUID())
   const photo = { id: 'photo', name: 'Test JPEG', type: 'image/jpeg', size: 4, bytes: Uint8Array.of(255, 216, 255, 217) }

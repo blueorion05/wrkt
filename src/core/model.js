@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { measurementText, metricLimits, normalizedTarget, primaryMetric } from './measurements.js'
 
 export const id = () => crypto.randomUUID()
 export const modes = { reps: 'Repetitions', duration: 'Duration', distance: 'Distance', manual: 'Manual' }
@@ -17,9 +18,10 @@ const metric = max => z.number().finite().min(0).max(max).nullable()
 const mediaRef = z.string().regex(/^(?:[a-zA-Z0-9_-]{1,100}|\/media\/[a-z0-9-]+\.(?:png|webp|jpg))$/)
 const imageList = z.array(mediaRef).max(8)
 const target = z.object({
-  id: key, reps: metric(100000), seconds: metric(86400), weight: metric(100000), weightUnit: z.enum(['kg', 'lb']),
-  distance: metric(10000000), distanceUnit: z.enum(['m', 'km', 'mi', 'ft']),
-  resistance: text(80), side: z.enum(['', 'left', 'right', 'both']),
+  id: key, reps: metric(metricLimits.reps), seconds: metric(metricLimits.seconds), weight: metric(metricLimits.weight), weightUnit: z.enum(['kg', 'lb']),
+  distance: metric(metricLimits.distance), distanceUnit: z.enum(['m', 'km', 'mi', 'ft']),
+  resistance: text(80), side: z.enum(['', 'left', 'right', 'both']), sideBasis: z.literal('combined').optional(),
+  extraMetrics: z.array(z.enum(['reps', 'seconds', 'distance'])).max(3).optional(),
 }).superRefine(({ reps, seconds }, ctx) => {
   if (reps !== null && !Number.isInteger(reps)) ctx.addIssue({ code: 'custom', message: 'Use a whole number of repetitions.' })
   if (seconds !== null && !Number.isInteger(seconds)) ctx.addIssue({ code: 'custom', message: 'Use whole seconds.' })
@@ -30,18 +32,18 @@ export const exerciseSchema = z.object({
   equipment: z.array(text(50)).max(15), difficulty: z.enum(['', 'Beginner', 'Intermediate', 'Advanced']),
   images: imageList, alternatives: z.array(text(100)).max(15),
 })
-const activity = z.object({
+export const activitySchema = z.object({
   id: key, exercise: exerciseSchema, mode: z.enum(['reps', 'duration', 'distance', 'manual']),
   sets: z.array(target).min(1).max(100), restSet: rest, restAfter: rest, tempo: text(80), notes: text(600),
 }).superRefine((value, ctx) => {
-  const field = { reps: 'reps', duration: 'seconds', distance: 'distance' }[value.mode]
+  const field = primaryMetric[value.mode]
   if (field && value.sets.some(set => !(set[field] > 0))) {
     ctx.addIssue({ code: 'custom', message: `${value.exercise.name}: enter a positive ${modes[value.mode].toLowerCase()} target for each set.` })
   }
-})
+}).transform(value => ({ ...value, sets: value.sets.map(set => normalizedTarget(value.mode, set)) }))
 export const sectionSchema = z.object({
   id: key, name: text(100).min(1, 'Enter a section name.'), notes: text(600),
-  rounds: z.number().int().min(1).max(30), restRound: rest, restAfter: rest, activities: z.array(activity).max(100),
+  rounds: z.number().int().min(1).max(30), restRound: rest, restAfter: rest, activities: z.array(activitySchema).max(100),
 })
 export function safeMusic(value, provider = 'Custom') {
   if (!value || value.length > 2000) return ''
@@ -89,7 +91,7 @@ export const newExercise = () => ({ id: id(), name: '', description: '', instruc
 export const newSet = (mode, system = 'metric') => ({
   id: id(), reps: mode === 'reps' ? 10 : null, seconds: mode === 'duration' ? 30 : null, weight: null,
   weightUnit: system === 'imperial' ? 'lb' : 'kg', distance: mode === 'distance' ? 100 : null,
-  distanceUnit: system === 'imperial' ? 'ft' : 'm', resistance: '', side: '',
+  distanceUnit: system === 'imperial' ? 'ft' : 'm', resistance: '', side: '', extraMetrics: [],
 })
 export const newActivity = (exercise = newExercise(), mode = 'reps', system = 'metric') => ({
   id: id(), exercise, mode, sets: [newSet(mode, system)], restSet: 30, restAfter: 30, tempo: '', notes: '',
@@ -105,11 +107,13 @@ export function parse(schema, value) {
   return result.data
 }
 export const workoutCount = routine => routine.sections.reduce((total, section) => total + section.activities.length, 0)
-export const durationEstimate = routine => routine.sections.reduce((total, section) => total + section.rounds * (
-  section.restRound + section.activities.reduce((sum, entry) => sum + entry.restAfter + entry.sets.reduce((n, set, index) => n + (set.seconds ?? (set.reps ? set.reps * 5 : 45)) + (index ? entry.restSet : 0), 0), 0)
-), 0)
+export const durationEstimate = routine => routine.sections.filter(section => section.activities.length)
+  .reduce((total, section, index, sections) => total + section.rounds * section.activities.reduce((sum, entry, activityIndex) =>
+    sum + (activityIndex < section.activities.length - 1 ? entry.restAfter : 0)
+      + entry.sets.reduce((n, set, setIndex) => n + (entry.mode === 'duration' ? set.seconds : entry.mode === 'reps' ? set.reps * 5 : 45)
+        + (setIndex ? entry.restSet : 0), 0), 0)
+      + (section.rounds - 1) * section.restRound + (index < sections.length - 1 ? section.restAfter : 0), 0)
 export const targetText = (step) => {
-  const { mode, target: set } = step
-  const value = { reps: `${set.reps} reps`, duration: `${set.seconds} sec`, distance: `${set.distance} ${set.distanceUnit}`, manual: 'Manual' }[mode]
-  return [value, set.weight !== null && `${set.weight} ${set.weightUnit}`, set.resistance, set.side && `${set.side} side`].filter(Boolean).join(' · ')
+  const text = measurementText(normalizedTarget(step.mode, step.target), step.mode)
+  return step.mode === 'manual' ? ['Manual', text].filter(Boolean).join(' · ') : text
 }

@@ -1,4 +1,4 @@
-/** @typedef {'ready' | 'exercise' | 'rest' | 'rest-offer' | 'rest-done' | 'review'} TimerKind */
+/** @typedef {'ready' | 'exercise' | 'activity' | 'rest' | 'rest-offer' | 'rest-done' | 'review'} TimerKind */
 /** @typedef {{ kind: TimerKind, since: number, until?: number, duration?: number, stepKey?: string }} Timer */
 
 /** @param {number} since @returns {Timer} */
